@@ -960,45 +960,40 @@
           return;
         }
 
-        if (this.elements.expandedScrubberGroup) this.elements.expandedScrubberGroup.classList.add('hidden');
-        if (this.elements.expandedDownloadGroup) this.elements.expandedDownloadGroup.classList.remove('hidden');
-
-        if (this.elements.barScrubberGroup) this.elements.barScrubberGroup.classList.add('hidden');
-        if (this.elements.barDownloadGroup) this.elements.barDownloadGroup.classList.remove('hidden');
-
         const pct = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : (loaded > 0 ? 50 : 0);
+        const pctText = `${pct}%`;
 
-        let doneText = '';
-        if (total > 0) {
-          doneText = `${formatBytes(loaded)} / ${formatBytes(total)} (${pct}%)`;
-        } else if (loaded > 0) {
-          doneText = `${formatBytes(loaded)} loaded`;
-        } else {
-          doneText = 'Loading media...';
+        if (this.elements.barDownloadBadge) {
+          this.elements.barDownloadBadge.classList.remove('hidden');
         }
-
-        if (this.elements.expandedDownloadFill) {
-          this.elements.expandedDownloadFill.style.width = `${pct}%`;
-        }
-        if (this.elements.expandedDownloadDone) {
-          this.elements.expandedDownloadDone.innerText = doneText;
+        if (this.elements.barDownloadPct) {
+          this.elements.barDownloadPct.innerText = pctText;
         }
 
-        if (this.elements.barDownloadFill) {
-          this.elements.barDownloadFill.style.width = `${pct}%`;
+        if (this.elements.expandedDownloadBadge) {
+          this.elements.expandedDownloadBadge.classList.remove('hidden');
         }
-        if (this.elements.barDownloadDone) {
-          this.elements.barDownloadDone.innerText = doneText;
+        if (this.elements.expandedDownloadPct) {
+          this.elements.expandedDownloadPct.innerText = pctText;
         }
       } else {
         if (trackPath && this.currentTrack && this.currentTrack.path !== trackPath) {
           return;
         }
-        if (this.elements.expandedScrubberGroup) this.elements.expandedScrubberGroup.classList.remove('hidden');
-        if (this.elements.expandedDownloadGroup) this.elements.expandedDownloadGroup.classList.add('hidden');
 
-        if (this.elements.barScrubberGroup) this.elements.barScrubberGroup.classList.remove('hidden');
-        if (this.elements.barDownloadGroup) this.elements.barDownloadGroup.classList.add('hidden');
+        if (this.elements.barDownloadBadge) {
+          this.elements.barDownloadBadge.classList.add('hidden');
+        }
+        if (this.elements.barDownloadPct) {
+          this.elements.barDownloadPct.innerText = '0%';
+        }
+
+        if (this.elements.expandedDownloadBadge) {
+          this.elements.expandedDownloadBadge.classList.add('hidden');
+        }
+        if (this.elements.expandedDownloadPct) {
+          this.elements.expandedDownloadPct.innerText = '0%';
+        }
       }
     },
 
@@ -1713,9 +1708,8 @@
         barTimeDuration: document.getElementById('bar-time-duration'),
         barProgressSlider: document.getElementById('bar-progress-slider'),
         barScrubberGroup: document.getElementById('bar-scrubber-group'),
-        barDownloadGroup: document.getElementById('bar-download-group'),
-        barDownloadFill: document.getElementById('bar-download-fill'),
-        barDownloadDone: document.getElementById('bar-download-done'),
+        barDownloadBadge: document.getElementById('bar-download-badge'),
+        barDownloadPct: document.getElementById('bar-download-pct'),
         expandedPlayer: document.getElementById('expanded-player'),
         btnMinimizePlayer: document.getElementById('btn-minimize-player'),
         expandedCoverArt: document.getElementById('expanded-cover-art'),
@@ -1730,9 +1724,8 @@
         expandedProgressSlider: document.getElementById('expanded-progress-slider'),
         expandedProgressContainer: document.getElementById('expanded-progress-container'),
         expandedScrubberGroup: document.getElementById('expanded-scrubber-group'),
-        expandedDownloadGroup: document.getElementById('expanded-download-group'),
-        expandedDownloadFill: document.getElementById('expanded-download-fill'),
-        expandedDownloadDone: document.getElementById('expanded-download-done'),
+        expandedDownloadBadge: document.getElementById('expanded-download-badge'),
+        expandedDownloadPct: document.getElementById('expanded-download-pct'),
         repeatAbContainer: document.getElementById('repeat-ab-container'),
         btnRepeatAb: document.getElementById('btn-repeat-ab'),
         btnRepeatAbClear: document.getElementById('btn-repeat-ab-clear'),

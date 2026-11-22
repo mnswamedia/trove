@@ -429,6 +429,11 @@
               <i data-lucide="loader-2" class="w-3 h-3 animate-spin"></i>
               <span>Loading...</span>
             </span>
+            <!-- Background Download Indicator in play bar -->
+            <span id="bar-download-badge" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-almond-cream/60 dark:bg-[#202532] text-stone-brown dark:text-[#c6ac8f] border border-almond-cream dark:border-[#2b3240] shrink-0 hidden" title="Downloading track in background">
+              <i data-lucide="download" class="w-3 h-3 shrink-0 text-stone-brown dark:text-[#c6ac8f]"></i>
+              <span id="bar-download-pct">0%</span>
+            </span>
           </div>
           
           <!-- Scrubber and timestamps (Default playback) -->
@@ -448,14 +453,6 @@
               >
             </div>
             <span id="bar-time-duration" class="text-[11px] font-mono text-stone-brown/70 dark:text-[#8b95a5] shrink-0">0:00</span>
-          </div>
-
-          <!-- Download Progress Bar in Bottom Bar (Active during downloading/loading) -->
-          <div id="bar-download-group" class="hidden items-center gap-2 mt-0.5 w-full">
-            <div class="relative flex-1 h-4 rounded-md overflow-hidden bg-almond-cream/60 dark:bg-[#1a1e27] border border-almond-cream/80 dark:border-[#2b3240] flex items-center justify-center">
-              <div id="bar-download-fill" class="absolute left-0 top-0 bottom-0 bg-jet-black/25 dark:bg-[#c6ac8f]/30 border-r border-jet-black dark:border-[#c6ac8f] transition-all duration-150 ease-out" style="width: 0%;"></div>
-              <span id="bar-download-done" class="relative z-10 px-2 text-[10px] font-mono text-jet-black dark:text-[#f3f4f6] font-medium truncate">0 B / 0 B (0%)</span>
-            </div>
           </div>
         </div>
       </div>
@@ -698,22 +695,12 @@
 
           <div class="flex items-center justify-between text-xs font-mono text-stone-brown/70 dark:text-[#8b95a5] mt-1.5">
             <span id="expanded-time-current">0:00</span>
+            <!-- Background Download Indicator in expanded player -->
+            <span id="expanded-download-badge" class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-almond-cream/70 dark:bg-[#202532] text-stone-brown dark:text-[#c6ac8f] border border-almond-cream dark:border-[#2b3240] shrink-0 hidden" title="Downloading track in background">
+              <i data-lucide="download" class="w-3.5 h-3.5 shrink-0 text-stone-brown dark:text-[#c6ac8f]"></i>
+              <span id="expanded-download-pct">0%</span>
+            </span>
             <span id="expanded-time-duration">0:00</span>
-          </div>
-        </div>
-
-        <!-- Rectangular Download Progress Bar (Active when downloading/loading) -->
-        <div id="expanded-download-group" class="hidden flex-col gap-1.5 w-full">
-          <div class="relative w-full h-8 sm:h-9 rounded-lg overflow-hidden bg-almond-cream/60 dark:bg-[#1a1e27] border border-almond-cream/90 dark:border-[#2b3240] flex items-center shadow-inner">
-            <!-- Rectangular Animated Fill -->
-            <div id="expanded-download-fill" class="absolute left-0 top-0 bottom-0 bg-jet-black/25 dark:bg-[#c6ac8f]/30 border-r-2 border-jet-black dark:border-[#c6ac8f] transition-all duration-150 ease-out rounded-l-md" style="width: 0%;"></div>
-            <!-- Labels (How much done) -->
-            <div class="relative z-10 w-full px-3 flex items-center justify-center text-xs font-mono font-semibold select-none pointer-events-none text-jet-black dark:text-[#f3f4f6]">
-              <div class="flex items-center gap-2 truncate">
-                <i data-lucide="download" class="w-3.5 h-3.5 shrink-0 text-stone-brown dark:text-[#c6ac8f] animate-pulse"></i>
-                <span id="expanded-download-done">0 B / 0 B (0%)</span>
-              </div>
-            </div>
           </div>
         </div>
       </div>
