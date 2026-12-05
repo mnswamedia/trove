@@ -41,6 +41,11 @@ on:
         required: false
         default: ''
         type: string
+      callback_token:
+        description: 'Scoped single-run telemetry callback token'
+        required: false
+        default: ''
+        type: string
 
 concurrency:
   group: trove-ingest-lock
@@ -68,8 +73,10 @@ jobs:
           HF_TOKEN: ${{ github.event.inputs.hf_token || secrets.HF_TOKEN }}
           JOB_ID: ${{ github.event.inputs.job_id }}
           CF_WORKER_URL: ${{ github.event.inputs.worker_url || secrets.CF_WORKER_URL }}
-          CF_WORKER_TOKEN: ${{ secrets.CF_WORKER_TOKEN || secrets.WORKER_TOKEN || secrets.API_KEY }}
+          CF_WORKER_TOKEN: ${{ secrets.CF_WORKER_TOKEN || secrets.WORKER_TOKEN || secrets.API_KEY || github.event.inputs.callback_token }}
           GITHUB_RUN_ID: ${{ github.run_id }}
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
           WARP_WG_CONF: ${{ secrets.WARP_WG_CONF }}
-        run: python3 scripts/ingest.py
+        run: |
+          if [ -n "$CF_WORKER_TOKEN" ]; then echo "::add-mask::$CF_WORKER_TOKEN"; fi
+          python3 scripts/ingest.py

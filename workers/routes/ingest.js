@@ -3,7 +3,7 @@
  * Manages discrete run batches (ingest_runs) and target items (ingest_items) in Cloudflare D1.
  */
 
-import { jsonResponse } from "../common.js";
+import { jsonResponse, sha256Hex, timingSafeStringEqual, extractSuppliedToken } from "../common.js";
 import { ensureSchema } from "../db.js";
 
 function normalizeTargetUrl(rawToken) {
@@ -114,11 +114,19 @@ function mergeMeta(existingRaw, patch) {
   return JSON.stringify(base);
 }
 
+function generateCallbackToken() {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+}
+
 function hydrateRunObj(row) {
   if (!row) return null;
   const meta = safeParseMeta(row.meta_json);
+  delete meta.callback_token_hash;
+  const { meta_json: _rawMeta, ...rest } = row;
   return {
-    ...row,
+    ...rest,
     phase: row.phase || row.status || "queued",
     phase_detail: row.phase_detail || "",
     skipped_tracks: Number(row.skipped_tracks || 0),
@@ -293,7 +301,7 @@ async function reconcileRunWithGitHub(run, env, ghToken) {
   }
 }
 
-export async function handleIngest(request, env, url) {
+export async function handleIngest(request, env, url, { masterAuthenticated = true } = {}) {
   if (!env || !env.DB) {
     return jsonResponse({
       success: false,
@@ -340,9 +348,12 @@ export async function handleIngest(request, env, url) {
       const runId = "run_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7);
       const now = Date.now();
       const totalTracks = targets.length;
+      const callbackToken = generateCallbackToken();
+      const callbackTokenHash = await sha256Hex(callbackToken);
       const initialMeta = JSON.stringify({
         submitted_targets: totalTracks,
-        last_telemetry_at: now
+        last_telemetry_at: now,
+        callback_token_hash: callbackTokenHash
       });
 
       // Auto-close any abandoned runs older than 6 hours (GitHub max job lifetime)
@@ -405,7 +416,8 @@ export async function handleIngest(request, env, url) {
             bucket_id: bucketId,
             hf_token: hfToken,
             job_id: runId,
-            worker_url: workerTelemetryUrl
+            worker_url: workerTelemetryUrl,
+            callback_token: callbackToken
           }
         })
       });
@@ -495,7 +507,28 @@ export async function handleIngest(request, env, url) {
         }
       }
 
-      // If still not found, self-heal: create the run row immediately
+      if (!masterAuthenticated) {
+        const { supplied } = extractSuppliedToken(request);
+        const storedHash = runRow ? safeParseMeta(runRow.meta_json).callback_token_hash : "";
+        const isActiveStatus = runRow && (runRow.status === "queued" || runRow.status === "in_progress");
+        const withinLifetime = runRow && (now - Number(runRow.created_at || 0)) <= (6.5 * 60 * 60 * 1000);
+        const tokenHash = supplied ? await sha256Hex(supplied) : "";
+        const validScoped = Boolean(
+          supplied &&
+          storedHash &&
+          isActiveStatus &&
+          withinLifetime &&
+          (await timingSafeStringEqual(tokenHash, storedHash))
+        );
+        if (!validScoped) {
+          return jsonResponse({
+            success: false,
+            error: "Unauthorized ingest telemetry update. Invalid or expired callback token."
+          }, 401, "no-store");
+        }
+      }
+
+      // If still not found (only possible when masterAuthenticated), self-heal: create the run row immediately
       if (!runRow) {
         if (!activeRunId) {
           activeRunId = githubRunId ? `run_gh_${githubRunId}` : `run_${now}_${Math.random().toString(36).slice(2, 7)}`;
@@ -542,7 +575,11 @@ export async function handleIngest(request, env, url) {
         `).bind(githubRunId, now, activeRunId).run();
       }
 
-      const nextMetaJson = mergeMeta(runRow?.meta_json, metaPatch);
+      const isFinalEvent = event === "run_ended" || event === "run_failed" || status === "completed" || status === "finished" || status === "failed";
+      const nextMetaJson = mergeMeta(runRow?.meta_json, {
+        ...metaPatch,
+        ...(isFinalEvent ? { callback_token_hash: null } : {})
+      });
 
       // Step 2: Handle lifecycle events
       // Case A: Entire Run Started

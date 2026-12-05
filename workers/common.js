@@ -66,13 +66,18 @@ function getConfiguredSecret(env) {
   return String(raw).trim();
 }
 
-async function sha256Bytes(value) {
+export async function sha256Bytes(value) {
   const bytes = new TextEncoder().encode(String(value));
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   return new Uint8Array(digest);
 }
 
-async function timingSafeStringEqual(a, b) {
+export async function sha256Hex(value) {
+  const bytes = await sha256Bytes(value);
+  return Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+}
+
+export async function timingSafeStringEqual(a, b) {
   if (typeof a !== "string" || typeof b !== "string" || !a || !b) {
     return false;
   }
@@ -82,6 +87,20 @@ async function timingSafeStringEqual(a, b) {
     diff |= hashA[i] ^ hashB[i];
   }
   return diff === 0;
+}
+
+export function extractSuppliedToken(request) {
+  const authHeader = (request.headers.get("Authorization") || "").trim();
+  const apiKeyHeader = (request.headers.get("X-API-Key") || "").trim();
+
+  let bearerToken = "";
+  if (authHeader) {
+    const m = authHeader.match(/^Bearer\s+(.+)$/i);
+    if (m && m[1]) {
+      bearerToken = m[1].trim();
+    }
+  }
+  return { bearerToken, apiKeyHeader, supplied: bearerToken || apiKeyHeader };
 }
 
 export async function verifyAuth(request, env) {
@@ -95,18 +114,7 @@ export async function verifyAuth(request, env) {
     };
   }
 
-  const authHeader = (request.headers.get("Authorization") || "").trim();
-  const apiKeyHeader = (request.headers.get("X-API-Key") || "").trim();
-
-  let bearerToken = "";
-  if (authHeader) {
-    const m = authHeader.match(/^Bearer\s+(.+)$/i);
-    if (m && m[1]) {
-      bearerToken = m[1].trim();
-    }
-  }
-
-  const supplied = bearerToken || apiKeyHeader;
+  const { bearerToken, apiKeyHeader, supplied } = extractSuppliedToken(request);
   if (!supplied) {
     const url = new URL(request.url);
     const hasQueryToken = url.searchParams.has("token") || url.searchParams.has("key") || url.searchParams.has("apiKey");

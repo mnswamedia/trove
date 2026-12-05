@@ -30,7 +30,14 @@ export default {
       return handleCors();
     }
 
-    // 2. Mandatory Authentication Check across ALL endpoints (zero public exemptions)
+    const url = new URL(request.url);
+    const pathname = url.pathname.replace(/\/+$/, "") || "/";
+    const isIngestUpdateRoute =
+      request.method === "POST" &&
+      (pathname === "/ingest/update" || pathname === "/ingest/progress" || pathname === "/ingest/event");
+
+    // 2. Mandatory Authentication Check across ALL endpoints
+    // Note: /ingest/update may also authenticate using a scoped, single-run callback token issued at /ingest/dispatch.
     const auth = await verifyAuth(request, env);
     if (!auth.ok) {
       if (auth.misconfigured) {
@@ -44,19 +51,18 @@ export default {
         );
       }
 
-      return jsonResponse(
-        {
-          success: false,
-          error: auth.reason || "Unauthorized. Provide a valid Bearer token or X-API-Key header."
-        },
-        401,
-        "no-store",
-        { "WWW-Authenticate": 'Bearer realm="Trove API"' }
-      );
+      if (!isIngestUpdateRoute) {
+        return jsonResponse(
+          {
+            success: false,
+            error: auth.reason || "Unauthorized. Provide a valid Bearer token or X-API-Key header."
+          },
+          401,
+          "no-store",
+          { "WWW-Authenticate": 'Bearer realm="Trove API"' }
+        );
+      }
     }
-
-    const url = new URL(request.url);
-    const pathname = url.pathname.replace(/\/+$/, "") || "/";
 
     // 3. Authenticated Health Check
     if (pathname === "/health") {
@@ -122,7 +128,7 @@ export default {
 
     // Ingestion Telemetry & Workflow Dispatch
     if (pathname === "/ingest" || pathname.startsWith("/ingest/")) {
-      return handleIngest(request, env, url);
+      return handleIngest(request, env, url, { masterAuthenticated: auth.ok });
     }
 
     // 5. Root & Legacy Parameter Fallback
