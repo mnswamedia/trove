@@ -355,10 +355,16 @@ Field rules for "lines":
     setSyncPickMode(active) {
       this.isSyncPickMode = Boolean(active && this.hasSyncedLines);
       if (this.elements.btnTapSync) {
-        const baseHidden = this.hasSyncedLines ? '' : ' hidden';
-        this.elements.btnTapSync.className = this.isSyncPickMode
-          ? `p-1.5 rounded-lg text-amber-600 dark:text-[#c6ac8f] bg-amber-500/15 dark:bg-[#c6ac8f]/20 animate-pulse transition cursor-pointer${baseHidden}`
-          : `p-1.5 rounded-lg hover:text-black dark:hover:text-white hover:bg-almond-cream/40 dark:hover:bg-[#202532] transition cursor-pointer${baseHidden}`;
+        const el = this.elements.btnTapSync;
+        el.classList.toggle('text-amber-600', this.isSyncPickMode);
+        el.classList.toggle('dark:text-[#c6ac8f]', this.isSyncPickMode);
+        el.classList.toggle('bg-amber-500/15', this.isSyncPickMode);
+        el.classList.toggle('dark:bg-[#c6ac8f]/20', this.isSyncPickMode);
+        el.classList.toggle('animate-pulse', this.isSyncPickMode);
+        el.classList.toggle('hover:text-black', !this.isSyncPickMode);
+        el.classList.toggle('dark:hover:text-white', !this.isSyncPickMode);
+        el.classList.toggle('hover:bg-almond-cream/40', !this.isSyncPickMode);
+        el.classList.toggle('dark:hover:bg-[#202532]', !this.isSyncPickMode);
       }
     },
 
@@ -567,7 +573,7 @@ Field rules for "lines":
         this.elements.btnToggleCoverLyricsLabel.innerText = isLyrics ? 'Lyrics' : 'Cover';
       }
       if (this.elements.btnToggleCoverLyricsIcon) {
-        this.elements.btnToggleCoverLyricsIcon.setAttribute('data-lucide', isLyrics ? 'mic-2' : 'disc');
+        this.elements.btnToggleCoverLyricsIcon.innerHTML = `<i data-lucide="${isLyrics ? 'mic-2' : 'disc'}" class="w-3.5 h-3.5 text-stone-brown dark:text-[#c6ac8f]"></i>`;
       }
       if (this.elements.btnToggleCoverLyrics) {
         this.elements.btnToggleCoverLyrics.title = isLyrics ? 'Switch to Cover' : 'Switch to Lyrics';
@@ -596,15 +602,19 @@ Field rules for "lines":
     },
 
     onTrackChanged(newTrack) {
+      // Ignore same-track playback initialization callbacks once lyrics are already loaded
+      if (newTrack && this.currentTrackPath === newTrack.path && this.currentData) {
+        this.setSyncPickMode(false);
+        return;
+      }
+
       this.currentData = null;
       this.activeLineIdx = -1;
       this.hasSyncedLines = false;
       this.setSyncPickMode(false);
 
       if (this.activeTab === 'lyrics' && newTrack) {
-        if (this.currentTrackPath !== newTrack.path) {
-          this.fetchLyrics(false);
-        }
+        this.fetchLyrics(false);
       }
     },
 
