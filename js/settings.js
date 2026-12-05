@@ -35,6 +35,7 @@
         settingsLyricsEngineStandard: document.getElementById('settings-lyrics-engine-standard'),
         settingsLyricsEngineGemini: document.getElementById('settings-lyrics-engine-gemini'),
         settingsLyricsEngineValue: document.getElementById('settings-lyrics-engine-value'),
+        chkLyricsOrig: document.getElementById('chk-lyrics-orig'),
         chkLyricsRoman: document.getElementById('chk-lyrics-roman'),
         chkLyricsMeaning: document.getElementById('chk-lyrics-meaning'),
         btnVerifyWorker: document.getElementById('btn-verify-worker'),
@@ -115,6 +116,9 @@
       const savedEngine = (localStorage.getItem(storage.lyricsEngineKey || 'trove_lyrics_engine') || 'standard').toLowerCase() === 'gemini' ? 'gemini' : 'standard';
       this.setLyricsEngineSelection(savedEngine);
 
+      if (this.elements.chkLyricsOrig) {
+        this.elements.chkLyricsOrig.checked = localStorage.getItem(storage.lyricsShowOrigKey || 'trove_lyrics_show_orig') !== 'false';
+      }
       if (this.elements.chkLyricsRoman) {
         this.elements.chkLyricsRoman.checked = localStorage.getItem(storage.lyricsShowRomanKey || 'trove_lyrics_show_roman') !== 'false';
       }
@@ -411,6 +415,9 @@
       }
       localStorage.setItem(lyricsEngineStorageKey, newLyricsEngine);
 
+      if (this.elements.chkLyricsOrig) {
+        localStorage.setItem(storage.lyricsShowOrigKey || 'trove_lyrics_show_orig', this.elements.chkLyricsOrig.checked ? 'true' : 'false');
+      }
       if (this.elements.chkLyricsRoman) {
         localStorage.setItem(storage.lyricsShowRomanKey || 'trove_lyrics_show_roman', this.elements.chkLyricsRoman.checked ? 'true' : 'false');
       }

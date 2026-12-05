@@ -3,7 +3,7 @@
  * All dynamic parameters, bucket/dataset paths, extensions, and storage keys are defined here.
  */
 window.APP_CONFIG = {
-  version: 'v86',
+  version: 'v87',
   repo: {
     id: 'mnswa/trove_dataset',
     owner: 'mnswa',
@@ -40,6 +40,7 @@ window.APP_CONFIG = {
     workerTokenKey: 'trove_worker_token',
     geminiApiKey: 'trove_gemini_api_key',
     lyricsEngineKey: 'trove_lyrics_engine',
+    lyricsShowOrigKey: 'trove_lyrics_show_orig',
     lyricsShowRomanKey: 'trove_lyrics_show_roman',
     lyricsShowMeaningKey: 'trove_lyrics_show_meaning'
   },

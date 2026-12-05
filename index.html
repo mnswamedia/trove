@@ -565,6 +565,7 @@
 
               <!-- Quick Display Toggles (Shown when Romanized / Meaning layers exist) -->
               <div id="lyrics-layer-toggles" class="hidden inline-flex items-center gap-1 shrink-0">
+                <button id="btn-toggle-orig" type="button" class="px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold border transition cursor-pointer" title="Toggle Original Script Lyrics">Orig</button>
                 <button id="btn-toggle-roman" type="button" class="px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold border transition cursor-pointer" title="Toggle Romanized Transliteration">Aa</button>
                 <button id="btn-toggle-meaning" type="button" class="px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold border transition cursor-pointer" title="Toggle Line-by-Line English Meaning">Mean</button>
               </div>
@@ -577,6 +578,21 @@
               </button>
               <button id="btn-refresh-lyrics" type="button" class="p-1.5 rounded-lg hover:text-black dark:hover:text-white hover:bg-almond-cream/40 dark:hover:bg-[#202532] transition cursor-pointer" title="Refresh Lyrics">
                 <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+              </button>
+            </div>
+          </div>
+
+          <!-- Compact Sync Offset Bar (Shown when lyrics have timestamps; persisted per track) -->
+          <div id="lyrics-sync-bar" class="hidden w-full px-2 pb-1 flex items-center justify-center z-20 shrink-0 select-none">
+            <div class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-almond-cream/40 dark:bg-[#181c25] border border-almond-cream/80 dark:border-[#282e3b] text-[10px] font-mono text-stone-brown dark:text-[#9aa4b2]">
+              <i data-lucide="clock" class="w-3 h-3 text-stone-brown/70 dark:text-[#8b95a5] hidden sm:inline"></i>
+              <button id="btn-lyrics-offset-minus-1" type="button" class="px-1.5 py-0.5 rounded hover:bg-white dark:hover:bg-[#252b38] hover:text-black dark:hover:text-white transition cursor-pointer" title="Advance lyrics by 1.0s">-1s</button>
+              <button id="btn-lyrics-offset-minus-half" type="button" class="px-1.5 py-0.5 rounded hover:bg-white dark:hover:bg-[#252b38] hover:text-black dark:hover:text-white transition cursor-pointer" title="Advance lyrics by 0.5s">-0.5s</button>
+              <button id="btn-lyrics-offset-val" type="button" class="px-2 py-0.5 rounded bg-white/80 dark:bg-[#222734] text-jet-black dark:text-[#f3f4f6] font-bold min-w-[48px] text-center hover:ring-1 hover:ring-jet-black/25 dark:hover:ring-[#c6ac8f]/40 transition cursor-pointer" title="Tap to set exact sync offset in seconds (+ delays, - advances)">0.0s</button>
+              <button id="btn-lyrics-offset-plus-half" type="button" class="px-1.5 py-0.5 rounded hover:bg-white dark:hover:bg-[#252b38] hover:text-black dark:hover:text-white transition cursor-pointer" title="Delay lyrics by 0.5s">+0.5s</button>
+              <button id="btn-lyrics-offset-plus-1" type="button" class="px-1.5 py-0.5 rounded hover:bg-white dark:hover:bg-[#252b38] hover:text-black dark:hover:text-white transition cursor-pointer" title="Delay lyrics by 1.0s">+1s</button>
+              <button id="btn-lyrics-offset-reset" type="button" class="hidden p-0.5 rounded hover:bg-white dark:hover:bg-[#252b38] text-stone-brown/70 hover:text-rose-500 dark:hover:text-rose-400 transition cursor-pointer" title="Reset sync offset to 0.0s">
+                <i data-lucide="rotate-ccw" class="w-3 h-3"></i>
               </button>
             </div>
           </div>
@@ -1764,7 +1780,14 @@
           </div>
 
           <!-- Dual Script & Meaning Display Preferences -->
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <label class="flex items-start gap-2.5 p-2.5 rounded-xl border border-almond-cream/80 dark:border-[#2b3240] bg-almond-cream/20 dark:bg-[#181c25] hover:bg-almond-cream/30 dark:hover:bg-[#1e2330] cursor-pointer transition select-none">
+              <input type="checkbox" id="chk-lyrics-orig" class="mt-0.5 rounded border-khaki-beige dark:border-[#353c4d] text-jet-black dark:text-[#c6ac8f] focus:ring-0" checked>
+              <div class="flex flex-col">
+                <span class="text-xs font-semibold text-black dark:text-[#f3f4f6]">Original Script</span>
+                <span class="text-[10px] text-stone-brown/70 dark:text-[#758092]">Show native script (e.g. &ldquo;मुझको&rdquo;). Uncheck for Romanized-only.</span>
+              </div>
+            </label>
             <label class="flex items-start gap-2.5 p-2.5 rounded-xl border border-almond-cream/80 dark:border-[#2b3240] bg-almond-cream/20 dark:bg-[#181c25] hover:bg-almond-cream/30 dark:hover:bg-[#1e2330] cursor-pointer transition select-none">
               <input type="checkbox" id="chk-lyrics-roman" class="mt-0.5 rounded border-khaki-beige dark:border-[#353c4d] text-jet-black dark:text-[#c6ac8f] focus:ring-0" checked>
               <div class="flex flex-col">

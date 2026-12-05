@@ -154,6 +154,7 @@ Field rules for "lines":
   const LyricsManager = {
     activeTab: 'cover', // 'cover' | 'lyrics'
     engine: 'standard', // 'standard' | 'gemini'
+    showOrig: true,
     showRoman: true,
     showMeaning: true,
     currentTrackPath: null,
@@ -176,8 +177,16 @@ Field rules for "lines":
         btnModeStandard: document.getElementById('btn-lyrics-mode-standard'),
         btnModeGemini: document.getElementById('btn-lyrics-mode-gemini'),
         layerToggles: document.getElementById('lyrics-layer-toggles'),
+        btnToggleOrig: document.getElementById('btn-toggle-orig'),
         btnToggleRoman: document.getElementById('btn-toggle-roman'),
         btnToggleMeaning: document.getElementById('btn-toggle-meaning'),
+        lyricsSyncBar: document.getElementById('lyrics-sync-bar'),
+        btnOffsetMinus1: document.getElementById('btn-lyrics-offset-minus-1'),
+        btnOffsetMinusHalf: document.getElementById('btn-lyrics-offset-minus-half'),
+        btnOffsetVal: document.getElementById('btn-lyrics-offset-val'),
+        btnOffsetPlusHalf: document.getElementById('btn-lyrics-offset-plus-half'),
+        btnOffsetPlus1: document.getElementById('btn-lyrics-offset-plus-1'),
+        btnOffsetReset: document.getElementById('btn-lyrics-offset-reset'),
         lyricsSourceBadge: document.getElementById('lyrics-source-badge'),
         lyricsScrollBody: document.getElementById('lyrics-scroll-body'),
         lyricsLoading: document.getElementById('lyrics-loading'),
@@ -210,8 +219,12 @@ Field rules for "lines":
     syncPreferencesFromStorage(shouldReloadIfOpen = false) {
       const savedEngine = (localStorage.getItem(this.getEngineStorageKey()) || 'standard').toLowerCase();
       this.engine = savedEngine === 'gemini' ? 'gemini' : 'standard';
+      this.showOrig = localStorage.getItem(storage.lyricsShowOrigKey || 'trove_lyrics_show_orig') !== 'false';
       this.showRoman = localStorage.getItem(storage.lyricsShowRomanKey || 'trove_lyrics_show_roman') !== 'false';
       this.showMeaning = localStorage.getItem(storage.lyricsShowMeaningKey || 'trove_lyrics_show_meaning') !== 'false';
+      if (!this.showOrig && !this.showRoman && !this.showMeaning) {
+        this.showOrig = true;
+      }
 
       this.updateEngineSwitchUI();
       this.updateLayerToggleUI();
@@ -247,17 +260,88 @@ Field rules for "lines":
     },
 
     toggleLayer(layer) {
-      if (layer === 'roman') {
-        this.showRoman = !this.showRoman;
-        localStorage.setItem(storage.lyricsShowRomanKey || 'trove_lyrics_show_roman', this.showRoman ? 'true' : 'false');
-      } else if (layer === 'meaning') {
-        this.showMeaning = !this.showMeaning;
-        localStorage.setItem(storage.lyricsShowMeaningKey || 'trove_lyrics_show_meaning', this.showMeaning ? 'true' : 'false');
+      let nextOrig = this.showOrig;
+      let nextRoman = this.showRoman;
+      let nextMeaning = this.showMeaning;
+
+      if (layer === 'orig') nextOrig = !nextOrig;
+      else if (layer === 'roman') nextRoman = !nextRoman;
+      else if (layer === 'meaning') nextMeaning = !nextMeaning;
+
+      if (!nextOrig && !nextRoman && !nextMeaning) {
+        if (showToast) showToast('Keep at least one lyrics layer visible');
+        return;
       }
+
+      this.showOrig = nextOrig;
+      this.showRoman = nextRoman;
+      this.showMeaning = nextMeaning;
+
+      localStorage.setItem(storage.lyricsShowOrigKey || 'trove_lyrics_show_orig', this.showOrig ? 'true' : 'false');
+      localStorage.setItem(storage.lyricsShowRomanKey || 'trove_lyrics_show_roman', this.showRoman ? 'true' : 'false');
+      localStorage.setItem(storage.lyricsShowMeaningKey || 'trove_lyrics_show_meaning', this.showMeaning ? 'true' : 'false');
+
+      const chkOrig = document.getElementById('chk-lyrics-orig');
+      const chkRoman = document.getElementById('chk-lyrics-roman');
+      const chkMeaning = document.getElementById('chk-lyrics-meaning');
+      if (chkOrig) chkOrig.checked = this.showOrig;
+      if (chkRoman) chkRoman.checked = this.showRoman;
+      if (chkMeaning) chkMeaning.checked = this.showMeaning;
+
       this.updateLayerToggleUI();
       if (this.currentData) {
         this.renderLyrics(this.currentData);
       }
+    },
+
+    getSyncOffset() {
+      const val = Number(this.currentData?.syncOffsetSec);
+      return Number.isFinite(val) ? val : 0;
+    },
+
+    formatSyncOffset(sec) {
+      const n = Number.isFinite(sec) ? Math.round(sec * 10) / 10 : 0;
+      if (n === 0) return '0.0s';
+      return `${n > 0 ? '+' : ''}${n.toFixed(1)}s`;
+    },
+
+    updateSyncOffsetUI() {
+      if (!this.elements.lyricsSyncBar) return;
+      this.elements.lyricsSyncBar.classList.toggle('hidden', !this.hasSyncedLines);
+      if (!this.hasSyncedLines) return;
+
+      const offset = this.getSyncOffset();
+      if (this.elements.btnOffsetVal) {
+        this.elements.btnOffsetVal.innerText = this.formatSyncOffset(offset);
+      }
+      if (this.elements.btnOffsetReset) {
+        this.elements.btnOffsetReset.classList.toggle('hidden', offset === 0);
+      }
+    },
+
+    setSyncOffset(nextSec) {
+      if (!this.currentData || !this.currentTrackPath) return;
+      const parsed = Number(nextSec);
+      if (!Number.isFinite(parsed)) return;
+
+      const clamped = Math.max(-120, Math.min(120, Math.round(parsed * 10) / 10));
+      this.currentData.syncOffsetSec = clamped;
+
+      const cacheKey = this.getCacheKey(this.currentTrackPath, this.currentData.engine || this.engine);
+      this.cache.set(cacheKey, this.currentData);
+      if (window.Trove.utils?.saveLyricsToIDB) {
+        window.Trove.utils.saveLyricsToIDB(cacheKey, this.currentData);
+      }
+
+      this.updateSyncOffsetUI();
+      this._lastManualScrollAt = 0;
+
+      const curTime = window.Trove.player?.getActiveElement?.()?.currentTime || 0;
+      this.onTimeUpdate(curTime);
+    },
+
+    adjustSyncOffset(deltaSec) {
+      this.setSyncOffset(this.getSyncOffset() + deltaSec);
     },
 
     updateEngineSwitchUI() {
@@ -277,6 +361,9 @@ Field rules for "lines":
       const onCls = 'px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold border transition cursor-pointer bg-jet-black text-white border-jet-black dark:bg-[#c6ac8f] dark:text-[#0e1116] dark:border-[#c6ac8f]';
       const offCls = 'px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold border transition cursor-pointer bg-transparent text-stone-brown/70 border-almond-cream dark:text-[#8b95a5] dark:border-[#2b3240] hover:text-black dark:hover:text-white';
 
+      if (this.elements.btnToggleOrig) {
+        this.elements.btnToggleOrig.className = this.showOrig ? onCls : offCls;
+      }
       if (this.elements.btnToggleRoman) {
         this.elements.btnToggleRoman.className = this.showRoman ? onCls : offCls;
       }
@@ -314,6 +401,13 @@ Field rules for "lines":
         });
       }
 
+      if (this.elements.btnToggleOrig) {
+        this.elements.btnToggleOrig.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.toggleLayer('orig');
+        });
+      }
+
       if (this.elements.btnToggleRoman) {
         this.elements.btnToggleRoman.addEventListener('click', (e) => {
           e.stopPropagation();
@@ -325,6 +419,40 @@ Field rules for "lines":
         this.elements.btnToggleMeaning.addEventListener('click', (e) => {
           e.stopPropagation();
           this.toggleLayer('meaning');
+        });
+      }
+
+      const bindOffsetBtn = (el, delta) => {
+        if (!el) return;
+        el.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.adjustSyncOffset(delta);
+        });
+      };
+      bindOffsetBtn(this.elements.btnOffsetMinus1, -1.0);
+      bindOffsetBtn(this.elements.btnOffsetMinusHalf, -0.5);
+      bindOffsetBtn(this.elements.btnOffsetPlusHalf, 0.5);
+      bindOffsetBtn(this.elements.btnOffsetPlus1, 1.0);
+
+      if (this.elements.btnOffsetReset) {
+        this.elements.btnOffsetReset.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.setSyncOffset(0);
+        });
+      }
+
+      if (this.elements.btnOffsetVal) {
+        this.elements.btnOffsetVal.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const cur = this.getSyncOffset();
+          const input = window.prompt('Set lyrics sync offset in seconds (+ delays lyrics, - advances):', String(cur));
+          if (input === null) return;
+          const val = parseFloat(input.trim());
+          if (Number.isFinite(val)) {
+            this.setSyncOffset(val);
+          } else if (showToast) {
+            showToast('Enter a valid number (e.g. -2.5 or 3)');
+          }
         });
       }
 
@@ -382,9 +510,10 @@ Field rules for "lines":
           const player = window.Trove.player;
           const activeEl = player?.getActiveElement?.();
           if (activeEl) {
-            activeEl.currentTime = timeSec;
+            const seekTarget = Math.max(0, timeSec + this.getSyncOffset());
+            activeEl.currentTime = seekTarget;
             this._lastManualScrollAt = 0;
-            this.onTimeUpdate(timeSec);
+            this.onTimeUpdate(seekTarget);
             if (activeEl.paused && typeof player.togglePlayPause === 'function') {
               player.togglePlayPause();
             }
@@ -807,6 +936,21 @@ Field rules for "lines":
       this.currentTrackPath = track.path;
       const cacheKey = this.getCacheKey(track.path, activeEngine);
 
+      // Preserve user-tuned sync offset across forced refreshes
+      let preservedSyncOffset = null;
+      if (forceRefresh) {
+        const cachedExisting = this.cache.get(cacheKey);
+        if (typeof cachedExisting?.syncOffsetSec === 'number') {
+          preservedSyncOffset = cachedExisting.syncOffsetSec;
+        } else if (window.Trove.utils?.getLyricsFromIDB) {
+          const idbExisting = await window.Trove.utils.getLyricsFromIDB(cacheKey);
+          if (typeof idbExisting?.syncOffsetSec === 'number') {
+            preservedSyncOffset = idbExisting.syncOffsetSec;
+          }
+        }
+        if (reqId !== this._activeRequestId) return;
+      }
+
       // 1. In-memory Cache Check
       if (!forceRefresh && this.cache.has(cacheKey)) {
         this.renderLyrics(this.cache.get(cacheKey));
@@ -885,6 +1029,9 @@ Field rules for "lines":
         if (lyricsData && (lyricsData.lyrics || (Array.isArray(lyricsData.lines) && lyricsData.lines.length > 0))) {
           if (!lyricsData.lyrics && Array.isArray(lyricsData.lines)) {
             lyricsData.lyrics = lyricsData.lines.map(l => l.orig).join('\n');
+          }
+          if (preservedSyncOffset !== null && typeof lyricsData.syncOffsetSec !== 'number') {
+            lyricsData.syncOffsetSec = preservedSyncOffset;
           }
           this.cache.set(cacheKey, lyricsData);
           if (window.Trove.utils?.saveLyricsToIDB) {
@@ -1052,33 +1199,53 @@ Field rules for "lines":
         this.elements.layerToggles.classList.toggle('hidden', !hasMultiLayer);
       }
       this.updateLayerToggleUI();
+      this.updateSyncOffsetUI();
 
       // Structured multi-layer OR synced lyrics render
       if (hasMultiLayer || hasSynced) {
         this.elements.lyricsContent.classList.remove('whitespace-pre-line');
+        const offset = this.getSyncOffset();
         const html = lines.map((line, idx) => {
           if (!line.orig) {
             return '<div class="h-3"></div>';
           }
           const isTimed = line.timeSec !== null && Number.isFinite(line.timeSec);
+          const effectiveSec = isTimed ? Math.max(0, line.timeSec + offset) : null;
           const timedAttrs = isTimed
-            ? `data-time-sec="${line.timeSec}" title="Jump to ${esc(line.timeTag)}"`
+            ? `data-time-sec="${line.timeSec}" title="Jump to ${esc(formatTimeTag(effectiveSec))}"`
             : '';
           const baseStateCls = hasSynced
             ? 'opacity-55 hover:opacity-95'
             : 'opacity-95';
           const cursorCls = isTimed ? 'cursor-pointer' : '';
 
-          const romanHtml = (this.showRoman && line.roman)
-            ? `<div class="text-xs sm:text-[13px] font-medium text-stone-brown dark:text-[#c6ac8f] mt-0.5 leading-snug">${esc(line.roman)}</div>`
+          const canShowRoman = this.showRoman && Boolean(line.roman);
+          const canShowMeaning = this.showMeaning && Boolean(line.meaning);
+          // Always render original line if showOrig is on, OR if roman & meaning are both absent for this line
+          const canShowOrig = this.showOrig || (!canShowRoman && !canShowMeaning);
+
+          const origHtml = canShowOrig
+            ? `<div class="text-sm sm:text-base font-semibold text-black dark:text-[#f3f4f6] leading-snug">${esc(line.orig)}</div>`
             : '';
-          const meaningHtml = (this.showMeaning && line.meaning)
-            ? `<div class="text-[11px] sm:text-xs font-normal text-stone-brown/75 dark:text-[#8b95a5] mt-0.5 leading-snug italic">${esc(line.meaning)}</div>`
+
+          // Promote Romanized text to primary weight when Original script is hidden
+          const romanCls = canShowOrig
+            ? 'text-xs sm:text-[13px] font-medium text-stone-brown dark:text-[#c6ac8f] mt-0.5 leading-snug'
+            : 'text-sm sm:text-base font-semibold text-black dark:text-[#f3f4f6] leading-snug';
+          const romanHtml = canShowRoman
+            ? `<div class="${romanCls}">${esc(line.roman)}</div>`
+            : '';
+
+          const meaningCls = (canShowOrig || canShowRoman)
+            ? 'text-[11px] sm:text-xs font-normal text-stone-brown/75 dark:text-[#8b95a5] mt-0.5 leading-snug italic'
+            : 'text-sm sm:text-base font-medium text-black dark:text-[#f3f4f6] leading-snug';
+          const meaningHtml = canShowMeaning
+            ? `<div class="${meaningCls}">${esc(line.meaning)}</div>`
             : '';
 
           return `
             <div class="lyric-line rounded-xl px-3 py-1.5 my-1 ${baseStateCls} ${cursorCls}" data-line-idx="${idx}" ${timedAttrs}>
-              <div class="text-sm sm:text-base font-semibold text-black dark:text-[#f3f4f6] leading-snug">${esc(line.orig)}</div>
+              ${origHtml}
               ${romanHtml}
               ${meaningHtml}
             </div>
@@ -1099,7 +1266,7 @@ Field rules for "lines":
 
       if (hasSynced) {
         const curTime = window.Trove.player?.getActiveElement?.()?.currentTime || 0;
-        if (curTime > 0) {
+        if (curTime > 0 || this.getSyncOffset() !== 0) {
           this.onTimeUpdate(curTime);
         }
       }
@@ -1112,10 +1279,11 @@ Field rules for "lines":
       const lineEls = this.elements.lyricsContent.querySelectorAll('.lyric-line[data-time-sec]');
       if (!lineEls || lineEls.length === 0) return;
 
+      const adjustedTime = currentTimeSec - this.getSyncOffset();
       let matchedIdx = -1;
       for (let i = 0; i < lineEls.length; i++) {
         const t = parseFloat(lineEls[i].dataset.timeSec);
-        if (Number.isFinite(t) && t <= currentTimeSec + 0.15) {
+        if (Number.isFinite(t) && t <= adjustedTime + 0.15) {
           matchedIdx = i;
         } else {
           break;
@@ -1152,6 +1320,7 @@ Field rules for "lines":
       if (this.elements.lyricsContent) this.elements.lyricsContent.classList.add('hidden');
       if (this.elements.lyricsLoading) this.elements.lyricsLoading.classList.add('hidden');
       if (this.elements.layerToggles) this.elements.layerToggles.classList.add('hidden');
+      if (this.elements.lyricsSyncBar) this.elements.lyricsSyncBar.classList.add('hidden');
 
       if (this.elements.lyricsEmpty) {
         this.elements.lyricsEmpty.classList.remove('hidden');
@@ -1174,9 +1343,12 @@ Field rules for "lines":
       if (this.currentData && Array.isArray(this.currentData.lines) && this.currentData.lines.length > 0) {
         text = this.currentData.lines
           .map((l) => {
-            const parts = [l.orig];
-            if (this.showRoman && l.roman) parts.push(l.roman);
-            if (this.showMeaning && l.meaning) parts.push(`(${l.meaning})`);
+            const parts = [];
+            const canRoman = this.showRoman && Boolean(l.roman);
+            const canMeaning = this.showMeaning && Boolean(l.meaning);
+            if (this.showOrig || (!canRoman && !canMeaning)) parts.push(l.orig);
+            if (canRoman) parts.push(l.roman);
+            if (canMeaning) parts.push(`(${l.meaning})`);
             return parts.join('\n');
           })
           .join('\n\n');
