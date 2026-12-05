@@ -137,9 +137,19 @@
         }
 
         if (listId) {
-          // Mix playlists (RD...) are generated from the seed video ID, so preserve both v= and list=
-          if (/^RD/i.test(listId) && videoId) {
-            return `https://${ytHost}/watch?v=${videoId}&list=${listId}`;
+          if (/^RD/i.test(listId)) {
+            let mixVid = videoId;
+            if (!mixVid) {
+              const seedMatch = listId.match(/^(?:RDAMVM|RD)([a-zA-Z0-9_-]{11})$/i);
+              if (seedMatch && seedMatch[1]) {
+                mixVid = seedMatch[1];
+              }
+            }
+            if (mixVid) {
+              return `https://${ytHost}/watch?v=${mixVid}&list=${listId}`;
+            }
+            const hasPlaynext = u.searchParams.get('playnext') === '1' || /^RD(?:EM|MM|CM|QM|GM|KM)/i.test(listId);
+            return `https://${ytHost}/playlist?list=${listId}${hasPlaynext ? '&playnext=1' : ''}`;
           }
           return `https://${ytHost}/playlist?list=${listId}`;
         }
@@ -166,8 +176,17 @@
       if (listMatch && listMatch[1]) {
         const listId = listMatch[1];
         const ytHost = trimmed.toLowerCase().includes('music.youtube.com') ? 'music.youtube.com' : 'www.youtube.com';
-        if (/^RD/i.test(listId) && vid) {
-          return `https://${ytHost}/watch?v=${vid}&list=${listId}`;
+        if (/^RD/i.test(listId)) {
+          let mixVid = vid;
+          if (!mixVid) {
+            const seedMatch = listId.match(/^(?:RDAMVM|RD)([a-zA-Z0-9_-]{11})$/i);
+            if (seedMatch && seedMatch[1]) mixVid = seedMatch[1];
+          }
+          if (mixVid) {
+            return `https://${ytHost}/watch?v=${mixVid}&list=${listId}`;
+          }
+          const hasPlaynext = /[?&]playnext=1(?:&|$)/i.test(trimmed) || /^RD(?:EM|MM|CM|QM|GM|KM)/i.test(listId);
+          return `https://${ytHost}/playlist?list=${listId}${hasPlaynext ? '&playnext=1' : ''}`;
         }
         return `https://${ytHost}/playlist?list=${listId}`;
       }

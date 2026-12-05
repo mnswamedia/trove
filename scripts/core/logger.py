@@ -168,10 +168,22 @@ def parse_targets(raw_text: str):
                         vid = v_param
 
                 if list_id:
-                    if list_id.upper().startswith("RD") and vid:
-                        targets.append(f"https://{yt_host}/watch?v={vid}&list={list_id}")
-                    else:
-                        targets.append(f"https://{yt_host}/playlist?list={list_id}")
+                    if list_id.upper().startswith("RD"):
+                        mix_vid = vid
+                        if not mix_vid:
+                            seed_match = re.match(r"^(?:RDAMVM|RD)([a-zA-Z0-9_-]{11})$", list_id, re.IGNORECASE)
+                            if seed_match:
+                                mix_vid = seed_match.group(1)
+                        if mix_vid:
+                            targets.append(f"https://{yt_host}/watch?v={mix_vid}&list={list_id}")
+                            continue
+                        has_playnext = (qs.get("playnext") or [""])[0] == "1" or bool(
+                            re.match(r"^RD(?:EM|MM|CM|QM|GM|KM)", list_id, re.IGNORECASE)
+                        )
+                        suffix = "&playnext=1" if has_playnext else ""
+                        targets.append(f"https://{yt_host}/playlist?list={list_id}{suffix}")
+                        continue
+                    targets.append(f"https://{yt_host}/playlist?list={list_id}")
                     continue
 
                 if vid:
