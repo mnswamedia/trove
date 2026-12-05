@@ -146,7 +146,7 @@ class MediaDownloader:
             "--force-ipv4",
             "--ignore-errors",
             "--yes-playlist",
-            "--match-filter", "!is_live & live_status!=is_upcoming & original_url!*/shorts/*",
+            "--match-filter", "!is_live & live_status !=? 'is_upcoming' & webpage_url !~=? '/shorts/' & original_url !~=? '/shorts/'",
             "--download-archive", self.archive_file,
             "--embed-thumbnail",
             "--write-thumbnail",
