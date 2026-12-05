@@ -8,14 +8,16 @@ import re
 import time
 import json
 import urllib.request
+import urllib.error
 from datetime import datetime, timezone
 from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
 
 # Cloudflare Worker Telemetry Configuration
 CF_WORKER_URL = os.environ.get("CF_WORKER_URL", "").strip()
-CF_WORKER_TOKEN = os.environ.get("CF_WORKER_TOKEN", "").strip()
+CF_WORKER_TOKEN = os.environ.get("CF_WORKER_TOKEN", "").strip().strip('"').strip("'")
 JOB_ID = os.environ.get("JOB_ID", "").strip()
 GITHUB_RUN_ID = os.environ.get("GITHUB_RUN_ID", "").strip()
+_MISSING_TOKEN_WARNED = False
 
 
 def log_event(level: str, service: str, **kwargs):
@@ -33,7 +35,19 @@ def log_event(level: str, service: str, **kwargs):
 
 def send_telemetry_event(event: str, run_id: str = "", retries: int = 1, timeout: int = 8, **kwargs):
     """Send structured lifecycle updates to Cloudflare Worker with retry resilience."""
+    global _MISSING_TOKEN_WARNED
     if not CF_WORKER_URL or not (CF_WORKER_URL.startswith("http://") or CF_WORKER_URL.startswith("https://")):
+        return
+    if not CF_WORKER_TOKEN:
+        if not _MISSING_TOKEN_WARNED:
+            _MISSING_TOKEN_WARNED = True
+            log_event(
+                "warn",
+                "ingest:telemetry",
+                event=event,
+                error="missing_github_secret",
+                message="Telemetry disabled: GitHub repository secret CF_WORKER_TOKEN (or WORKER_TOKEN / API_KEY) is empty. Frontend Verify Key uses browser localStorage and is not shared with GitHub Actions.",
+            )
         return
     target_endpoint = CF_WORKER_URL
     if not target_endpoint.endswith("/update") and not target_endpoint.endswith("/progress"):
@@ -47,11 +61,10 @@ def send_telemetry_event(event: str, run_id: str = "", retries: int = 1, timeout
     }
     headers = {
         "Content-Type": "application/json",
-        "User-Agent": "Trove-Runner/1.0"
+        "User-Agent": "Trove-Runner/1.0",
+        "Authorization": f"Bearer {CF_WORKER_TOKEN}",
+        "X-API-Key": CF_WORKER_TOKEN,
     }
-    if CF_WORKER_TOKEN:
-        headers["Authorization"] = f"Bearer {CF_WORKER_TOKEN}"
-        headers["X-API-Key"] = CF_WORKER_TOKEN
 
     encoded = json.dumps(payload).encode("utf-8")
     last_err = None
@@ -68,8 +81,20 @@ def send_telemetry_event(event: str, run_id: str = "", retries: int = 1, timeout
                     title_or_desc = kwargs.get("title") or kwargs.get("phase_detail") or kwargs.get("url") or event
                     log_event("info", "ingest:telemetry", event=event, target=title_or_desc, message=f"Telemetry delivered ({event})")
                     return
+        except urllib.error.HTTPError as e:
+            body_detail = ""
+            try:
+                body_detail = e.read().decode("utf-8", errors="ignore").strip()[:200]
+            except Exception:
+                pass
+            last_err = f"HTTP {e.code}: {body_detail or e.reason}"
+            # Do not retry deterministic auth failures
+            if e.code in (401, 403):
+                break
+            if attempt < retries:
+                time.sleep(0.5)
         except Exception as e:
-            last_err = e
+            last_err = str(e)
             if attempt < retries:
                 time.sleep(0.5)
     log_event("warn", "ingest:telemetry", event=event, error=str(last_err), message="Telemetry skipped")
