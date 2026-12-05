@@ -293,6 +293,9 @@
         if (currentJobId) {
           sessionStorage.setItem('trove_current_run_id', currentJobId);
           sessionStorage.setItem('trove_current_job_id', currentJobId);
+          if (window.Trove.activity && typeof window.Trove.activity.notifyDispatched === 'function') {
+            window.Trove.activity.notifyDispatched(currentJobId);
+          }
         }
         return { success: true, jobId: currentJobId, via: 'worker' };
       } else {

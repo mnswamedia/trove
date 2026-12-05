@@ -126,6 +126,7 @@ class MediaDownloader:
         self.media_format = media_format.lower()
         self.player_clients = player_clients
         self.proxy = proxy
+        self.expanded_meta = {}
 
         if self.media_format == "mp4":
             self.allowed_exts = {"mp4", "mkv", "webm", "avi", "mov", "flv", "wmv", "m4v", "ts"}
@@ -308,6 +309,17 @@ class MediaDownloader:
             if dedup_key not in seen_keys:
                 seen_keys.add(dedup_key)
                 discovered_urls.append(canonical)
+                title = str(node.get("title") or "").strip()
+                dur = 0
+                try:
+                    dur = int(node.get("duration") or 0)
+                except (TypeError, ValueError):
+                    dur = 0
+                self.expanded_meta[dedup_key] = {
+                    "id": vid,
+                    "title": title,
+                    "duration_seconds": dur,
+                }
 
         is_multi_tab = len(expansion_urls) > 1
         for exp_url in expansion_urls:

@@ -5,6 +5,7 @@ Format: [YYYY-MM-DD] [HH:MM:SS] [LOG_LEVEL] [service:component] {"json": "payloa
 
 import os
 import re
+import time
 import json
 import urllib.request
 from datetime import datetime, timezone
@@ -30,8 +31,8 @@ def log_event(level: str, service: str, **kwargs):
     print(f"[{date_str}] [{time_str}] [{level_str}] [{service}] {body_json}", flush=True)
 
 
-def send_telemetry_event(event: str, run_id: str = "", **kwargs):
-    """Send structured lifecycle updates (run_started, item_started, item_ended, run_ended) to Cloudflare Worker."""
+def send_telemetry_event(event: str, run_id: str = "", retries: int = 1, timeout: int = 8, **kwargs):
+    """Send structured lifecycle updates to Cloudflare Worker with retry resilience."""
     if not CF_WORKER_URL or not (CF_WORKER_URL.startswith("http://") or CF_WORKER_URL.startswith("https://")):
         return
     target_endpoint = CF_WORKER_URL
@@ -51,19 +52,27 @@ def send_telemetry_event(event: str, run_id: str = "", **kwargs):
     if CF_WORKER_TOKEN:
         headers["Authorization"] = f"Bearer {CF_WORKER_TOKEN}"
         headers["X-API-Key"] = CF_WORKER_TOKEN
-    try:
-        req = urllib.request.Request(
-            target_endpoint,
-            data=json.dumps(payload).encode("utf-8"),
-            headers=headers,
-            method="POST"
-        )
-        with urllib.request.urlopen(req, timeout=4) as resp:
-            if resp.status in (200, 201, 204):
-                title_or_desc = kwargs.get("title") or kwargs.get("url") or event
-                log_event("info", "ingest:telemetry", event=event, target=title_or_desc, message=f"Telemetry delivered ({event})")
-    except Exception as e:
-        log_event("warn", "ingest:telemetry", event=event, error=str(e), message="Telemetry skipped")
+
+    encoded = json.dumps(payload).encode("utf-8")
+    last_err = None
+    for attempt in range(retries + 1):
+        try:
+            req = urllib.request.Request(
+                target_endpoint,
+                data=encoded,
+                headers=headers,
+                method="POST"
+            )
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                if resp.status in (200, 201, 204):
+                    title_or_desc = kwargs.get("title") or kwargs.get("phase_detail") or kwargs.get("url") or event
+                    log_event("info", "ingest:telemetry", event=event, target=title_or_desc, message=f"Telemetry delivered ({event})")
+                    return
+        except Exception as e:
+            last_err = e
+            if attempt < retries:
+                time.sleep(0.5)
+    log_event("warn", "ingest:telemetry", event=event, error=str(last_err), message="Telemetry skipped")
 
 
 def send_progress_ping(status: str, song_id: str = "", url: str = "", title: str = "", error: str = ""):

@@ -50,12 +50,19 @@ export async function ensureSchema(db) {
       CREATE TABLE IF NOT EXISTS ingest_runs (
         id TEXT PRIMARY KEY,
         github_run_id TEXT,
+        owner TEXT DEFAULT 'mnswamedia',
+        repo TEXT DEFAULT 'trove',
+        workflow TEXT DEFAULT 'ingest.yml',
         status TEXT NOT NULL DEFAULT 'queued',
+        phase TEXT DEFAULT 'queued',
+        phase_detail TEXT DEFAULT '',
         total_tracks INTEGER NOT NULL DEFAULT 0,
         succeeded_tracks INTEGER NOT NULL DEFAULT 0,
         failed_tracks INTEGER NOT NULL DEFAULT 0,
+        skipped_tracks INTEGER NOT NULL DEFAULT 0,
         format TEXT DEFAULT 'm4a',
         bucket_id TEXT DEFAULT 'mnswa/trove_dataset',
+        meta_json TEXT DEFAULT '{}',
         started_at INTEGER,
         ended_at INTEGER,
         created_at INTEGER NOT NULL,
@@ -106,6 +113,26 @@ export async function ensureSchema(db) {
     db.prepare(`CREATE INDEX IF NOT EXISTS idx_ingest_items_status ON ingest_items(status)`),
     db.prepare(`CREATE INDEX IF NOT EXISTS idx_lyrics_cache_track ON lyrics_cache(track_path, engine)`)
   ]);
+
+  // Idempotent migration for pre-existing ingest_runs tables
+  try {
+    const info = await db.prepare(`PRAGMA table_info(ingest_runs)`).all();
+    const existingCols = new Set((info.results || []).map(c => c.name));
+    const migrations = [
+      ["owner", "TEXT DEFAULT 'mnswamedia'"],
+      ["repo", "TEXT DEFAULT 'trove'"],
+      ["workflow", "TEXT DEFAULT 'ingest.yml'"],
+      ["phase", "TEXT DEFAULT 'queued'"],
+      ["phase_detail", "TEXT DEFAULT ''"],
+      ["skipped_tracks", "INTEGER NOT NULL DEFAULT 0"],
+      ["meta_json", "TEXT DEFAULT '{}'"]
+    ];
+    for (const [col, def] of migrations) {
+      if (!existingCols.has(col)) {
+        await db.prepare(`ALTER TABLE ingest_runs ADD COLUMN ${col} ${def}`).run();
+      }
+    }
+  } catch (_) {}
 
   schemaInitialized = true;
 }

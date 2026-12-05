@@ -104,8 +104,15 @@ def main():
     start_time_slug = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     target_results = []
 
-    send_telemetry_event("run_started", run_id=JOB_ID, total_tracks=len(targets), format=media_format, bucket_id=bucket_id)
-    send_progress_ping("started", title=f"Ingestion started for {len(targets)} item(s)")
+    send_telemetry_event(
+        "run_started",
+        run_id=JOB_ID,
+        total_tracks=len(targets),
+        format=media_format,
+        bucket_id=bucket_id,
+        phase="setup",
+        phase_detail="Syncing ledger & starting runner...",
+    )
 
     try:
         # 3. Synchronize Ledger (all_songs.txt) from Storage Bucket
@@ -126,8 +133,22 @@ def main():
 
             if warp_proxy:
                 log_event("info", "ingest:network", warp_active=True, proxy=warp_proxy, message="Cloudflare WARP SOCKS5 tunnel active")
+                send_telemetry_event(
+                    "phase_update",
+                    run_id=JOB_ID,
+                    phase="network",
+                    phase_detail="Cloudflare WARP SOCKS5 tunnel active",
+                    warp_active=True,
+                )
             else:
                 log_event("info", "ingest:network", warp_active=False, proxy="direct", message="Direct connection (Cloudflare WARP not active)")
+                send_telemetry_event(
+                    "phase_update",
+                    run_id=JOB_ID,
+                    phase="network",
+                    phase_detail="Using direct network connection (WARP inactive)",
+                    warp_active=False,
+                )
 
             # 5. Fetch Existing Root Manifest (downloads.json)
             existing_downloads, downloads_file = storage.fetch_existing_downloads(workdir)
@@ -155,6 +176,12 @@ def main():
             for raw_target in targets:
                 if needs_expansion(raw_target):
                     log_event("info", "ingest:expand", target=raw_target, max_mix_items=MAX_MIX_ITEMS, message=f"Expanding playlist/channel: {raw_target}")
+                    send_telemetry_event(
+                        "phase_update",
+                        run_id=JOB_ID,
+                        phase="expanding",
+                        phase_detail=f"Expanding playlist / channel: {raw_target}",
+                    )
                     exp_ok, sub_targets, exp_err = downloader.expand_target(raw_target, max_mix_items=MAX_MIX_ITEMS)
                     if not exp_ok and exp_err:
                         is_sign_in_err = any(phrase in exp_err.lower() for phrase in [
@@ -163,6 +190,13 @@ def main():
                         if is_sign_in_err and warp_regens_count < max_warp_regens and warp_tunnel:
                             warp_regens_count += 1
                             log_event("warn", "ingest:warp_renew", regen=warp_regens_count, max_regens=max_warp_regens, target=raw_target, error=exp_err, message=f"Sign-in block during expansion. Renewing WARP ({warp_regens_count}/{max_warp_regens})...")
+                            send_telemetry_event(
+                                "phase_update",
+                                run_id=JOB_ID,
+                                phase="network",
+                                phase_detail=f"Renewing WARP tunnel during expansion ({warp_regens_count}/{max_warp_regens})...",
+                                warp_renews=warp_regens_count,
+                            )
                             new_proxy = warp_tunnel.renew()
                             if new_proxy:
                                 downloader.proxy = new_proxy
@@ -192,8 +226,35 @@ def main():
 
             targets = expanded_targets
             total_targets = len(targets)
-            if total_targets > 0:
-                send_telemetry_event("run_started", run_id=JOB_ID, total_tracks=total_targets, format=media_format, bucket_id=bucket_id)
+            skipped_in_loop = 0
+
+            expanded_payload_items = []
+            for idx, sub_url in enumerate(targets, 1):
+                vid = extract_video_id_from_str(sub_url)
+                meta_info = downloader.expanded_meta.get(vid or sub_url, {})
+                expanded_payload_items.append({
+                    "track_index": idx,
+                    "url": sub_url,
+                    "song_id": vid,
+                    "title": meta_info.get("title") or (f"YouTube ({vid})" if vid else f"Track #{idx}"),
+                    "duration_seconds": meta_info.get("duration_seconds") or 0,
+                })
+
+            send_telemetry_event(
+                "tracks_expanded",
+                run_id=JOB_ID,
+                total_tracks=total_targets,
+                skipped_tracks=pre_skipped_count,
+                pre_skipped_archive=pre_skipped_count,
+                format=media_format,
+                phase="downloading" if total_targets > 0 else "finalizing",
+                phase_detail=(
+                    f"Queued {total_targets} new track(s)" + (f" ({pre_skipped_count} already in library)" if pre_skipped_count else "")
+                    if total_targets > 0
+                    else f"All {pre_skipped_count} track(s) already in library"
+                ),
+                items=expanded_payload_items,
+            )
 
             pause_seconds = int(ENV_PAUSE_SECONDS) if ENV_PAUSE_SECONDS.isdigit() else (4 if total_targets > 10 else 10)
 
@@ -289,6 +350,14 @@ def main():
                     total_library_entries=len(existing_downloads),
                     message=f"Chunk #{chunk_number} complete: {chunk_uploaded} media file(s) uploaded (total entries: {len(existing_downloads)})"
                 )
+                send_telemetry_event(
+                    "phase_update",
+                    run_id=JOB_ID,
+                    phase="uploading",
+                    phase_detail=f"Uploaded chunk #{chunk_number} ({total_uploaded} saved to library)",
+                    chunks_uploaded=chunk_number,
+                    uploaded_media=total_uploaded,
+                )
                 return chunk_uploaded
 
             # 6. Process Targets Sequentially
@@ -297,8 +366,20 @@ def main():
                     log_event("info", "ingest:flow", target_index=target_idx, total_targets=total_targets, pause_seconds=pause_seconds, message=f"Pausing {pause_seconds}s before target {target_idx}/{total_targets}")
                     time.sleep(pause_seconds)
 
+                vid_hint = extract_video_id_from_str(target)
+                meta_hint = downloader.expanded_meta.get(vid_hint or target, {})
+                title_hint = meta_hint.get("title") or ""
                 log_event("info", "ingest:download", target_index=target_idx, total_targets=total_targets, target=target, message=f"Ingesting target [{target_idx}/{total_targets}]: {target}")
-                send_telemetry_event("item_started", run_id=JOB_ID, track_index=target_idx, url=target)
+                send_telemetry_event(
+                    "item_started",
+                    run_id=JOB_ID,
+                    track_index=target_idx,
+                    url=target,
+                    song_id=vid_hint,
+                    title=title_hint,
+                    phase="downloading",
+                    phase_detail=f"Downloading track {target_idx}/{total_targets}" + (f": {title_hint}" if title_hint else ""),
+                )
 
                 target_success = False
 
@@ -307,8 +388,8 @@ def main():
                 ok, dl_status, err_msg = downloader.download(target)
 
                 if ok:
-                    if dl_status == "skipped_archive":
-                        log_event("info", "ingest:download", attempt=1, target=target, status="skipped", reason="already_in_archive", message=f"{target} has already been recorded in the archive")
+                    if dl_status in ("skipped_archive", "skipped_filter"):
+                        log_event("info", "ingest:download", attempt=1, target=target, status="skipped", reason=dl_status, message=f"{target} skipped ({dl_status})")
                     else:
                         target_success = True
                 else:
@@ -330,13 +411,21 @@ def main():
                                 error=err_msg,
                                 message=f"Sign-in bot block encountered. Renewing WARP config ({warp_regens_count}/{max_warp_regens}) and retrying..."
                             )
+                            send_telemetry_event(
+                                "phase_update",
+                                run_id=JOB_ID,
+                                phase="network",
+                                phase_detail=f"Bot block hit — renewing WARP ({warp_regens_count}/{max_warp_regens})...",
+                                warp_renews=warp_regens_count,
+                            )
                             new_proxy = warp_tunnel.renew()
                             if new_proxy:
                                 downloader.proxy = new_proxy
                                 ok_w, dl_status_w, err_msg_w = downloader.download(target)
                                 if ok_w:
-                                    if dl_status_w == "skipped_archive":
-                                        log_event("info", "ingest:download", attempt=1, target=target, status="skipped", reason="already_in_archive", message=f"{target} has already been recorded in the archive")
+                                    dl_status = dl_status_w
+                                    if dl_status_w in ("skipped_archive", "skipped_filter"):
+                                        log_event("info", "ingest:download", attempt=1, target=target, status="skipped", reason=dl_status_w, message=f"{target} skipped ({dl_status_w})")
                                     else:
                                         target_success = True
                                         log_event("success", "ingest:download", method="warp_renewed", target=target, message="Download succeeded after WARP renewal!")
@@ -348,14 +437,30 @@ def main():
                                     if is_still_sign_in:
                                         flush_chunk(reason="Flush downloaded songs before abort")
                                         log_event("error", "ingest:fatal_bot_block", target=target, error=err_msg_w, message=f"Target still failed with sign-in error after WARP renewal ({warp_regens_count}/{max_warp_regens}). Aborting ingestion run.")
-                                        send_progress_ping("failed", title=f"Bot block persists after WARP renewal: {err_msg_w}")
-                                        send_telemetry_event("run_failed", run_id=JOB_ID, error=err_msg_w)
+                                        send_telemetry_event(
+                                            "run_failed",
+                                            run_id=JOB_ID,
+                                            status="failed",
+                                            phase="failed",
+                                            phase_detail=f"Aborted: bot block persisted after WARP renewal ({total_uploaded} saved)",
+                                            error=err_msg_w,
+                                            chunks_uploaded=chunk_number,
+                                            uploaded_media=total_uploaded,
+                                        )
                                         sys.exit(1)
                         else:
                             flush_chunk(reason="Flush downloaded songs before abort")
                             log_event("error", "ingest:fatal_bot_block", target=target, error=err_msg, message=f"Sign-in bot block encountered and max WARP renewals ({max_warp_regens}) exhausted. Aborting ingestion run.")
-                            send_progress_ping("failed", title=f"Bot block encountered ({err_msg})")
-                            send_telemetry_event("run_failed", run_id=JOB_ID, error=err_msg)
+                            send_telemetry_event(
+                                "run_failed",
+                                run_id=JOB_ID,
+                                status="failed",
+                                phase="failed",
+                                phase_detail=f"Aborted: max WARP renewals exhausted ({total_uploaded} saved)",
+                                error=err_msg,
+                                chunks_uploaded=chunk_number,
+                                uploaded_media=total_uploaded,
+                            )
                             sys.exit(1)
 
                     # Attempt 2: Optional Rotating Proxies Fallback (only if not a fatal bot block)
@@ -440,6 +545,7 @@ def main():
                     if len(pending_now) >= CHUNK_SIZE:
                         flush_chunk(reason=f"Reached threshold of {CHUNK_SIZE} songs")
                 elif dl_status in ("skipped_archive", "skipped_filter"):
+                    skipped_in_loop += 1
                     skip_reason = "already_in_archive" if dl_status == "skipped_archive" else "filtered_short_or_live"
                     target_results.append({
                         "id": "",
@@ -454,7 +560,8 @@ def main():
                         track_index=target_idx,
                         url=target,
                         status="skipped_archive",
-                        title=target
+                        title=target,
+                        skipped_tracks=pre_skipped_count + skipped_in_loop,
                     )
                 else:
                     err_msg = err_msg or "Download failed (sign in or unavailable)"
@@ -480,8 +587,16 @@ def main():
                 flush_chunk(reason="Final remaining songs in batch")
 
             # 8. Upload Permanent Ingestion Report
+            send_telemetry_event(
+                "phase_update",
+                run_id=JOB_ID,
+                phase="finalizing",
+                phase_detail="Writing ingestion report & finalizing manifest...",
+            )
             end_time_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             duration_sec = int(time.time() - start_epoch)
+            failed_count = max(0, total_targets - successful_targets - skipped_in_loop)
+            total_skipped_all = pre_skipped_count + skipped_in_loop
             report_data = {
                 "job_id": JOB_ID,
                 "run_id": GITHUB_RUN_ID,
@@ -494,11 +609,13 @@ def main():
                 "summary": {
                     "total": total_targets,
                     "successful": successful_targets,
-                    "failed": total_targets - successful_targets
+                    "skipped": total_skipped_all,
+                    "failed": failed_count
                 },
                 "results": target_results
             }
             report_local = os.path.join(workdir, f"ingest_{start_time_slug}.json")
+            remote_report_path = ""
             try:
                 with open(report_local, "w", encoding="utf-8") as rf:
                     json.dump(report_data, rf, indent=2, ensure_ascii=False)
@@ -509,14 +626,24 @@ def main():
             except Exception as report_err:
                 log_event("warn", "ingest:report", error=str(report_err), message="Could not upload ingestion report")
 
+            final_summary_detail = (
+                f"Completed: {successful_targets} imported"
+                + (f", {total_skipped_all} skipped" if total_skipped_all else "")
+                + (f", {failed_count} failed" if failed_count else "")
+            )
             send_telemetry_event(
                 "run_ended",
                 run_id=JOB_ID,
                 status="completed",
+                phase="completed",
+                phase_detail=final_summary_detail,
                 succeeded_tracks=successful_targets,
-                failed_tracks=total_targets - successful_targets
+                failed_tracks=failed_count,
+                skipped_tracks=total_skipped_all,
+                chunks_uploaded=chunk_number,
+                uploaded_media=total_uploaded,
+                report_path=remote_report_path,
             )
-            send_progress_ping("completed", title=f"Finished: {successful_targets}/{total_targets} succeeded")
 
             if total_uploaded == 0 and successful_targets == 0:
                 log_event("info", "ingest:summary", targets_total=total_targets, successful=0, message="No new media files were downloaded (items may already exist in all_songs.txt)")

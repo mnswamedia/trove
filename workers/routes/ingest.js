@@ -80,6 +80,208 @@ function extractYouTubeId(urlOrId) {
   return "";
 }
 
+function safeParseMeta(raw) {
+  if (!raw) return {};
+  if (typeof raw === "object") return { ...raw };
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function mergeMeta(existingRaw, patch) {
+  const base = safeParseMeta(existingRaw);
+  if (patch && typeof patch === "object") {
+    for (const [k, v] of Object.entries(patch)) {
+      if (v !== undefined) {
+        base[k] = v;
+      }
+    }
+  }
+  return JSON.stringify(base);
+}
+
+function hydrateRunObj(row) {
+  if (!row) return null;
+  const meta = safeParseMeta(row.meta_json);
+  return {
+    ...row,
+    phase: row.phase || row.status || "queued",
+    phase_detail: row.phase_detail || "",
+    skipped_tracks: Number(row.skipped_tracks || 0),
+    meta
+  };
+}
+
+async function batchExecute(db, statements, chunkSize = 40) {
+  for (let i = 0; i < statements.length; i += chunkSize) {
+    await db.batch(statements.slice(i, i + chunkSize));
+  }
+}
+
+async function reconcileRunWithGitHub(run, env, ghToken) {
+  if (!run || !ghToken) return run;
+  const isActive = run.status === "queued" || run.status === "in_progress";
+  if (!isActive) return run;
+
+  const meta = safeParseMeta(run.meta_json);
+  const now = Date.now();
+  // Throttle polling once github_run_id is already linked
+  if (run.github_run_id && meta.last_gh_check_at && (now - Number(meta.last_gh_check_at)) < 3500) {
+    return run;
+  }
+
+  const owner = (run.owner || env.GH_OWNER || "mnswamedia").trim();
+  const repo = (run.repo || env.GH_REPO || "trove").trim();
+  const workflow = (run.workflow || "ingest.yml").trim();
+  const ghHeaders = {
+    "Authorization": `Bearer ${ghToken}`,
+    "Accept": "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28",
+    "User-Agent": "Trove-Worker"
+  };
+
+  let githubRunId = (run.github_run_id || "").trim();
+  let ghRunObj = null;
+
+  try {
+    if (!githubRunId) {
+      const runsRes = await fetch(
+        `https://api.github.com/repos/${owner}/${repo}/actions/workflows/${encodeURIComponent(workflow)}/runs?per_page=10`,
+        { headers: ghHeaders }
+      );
+      if (runsRes.ok) {
+        const runsJson = await runsRes.json();
+        const candidates = (runsJson.workflow_runs || []).filter(r => {
+          const ts = Date.parse(r.created_at || "");
+          return Number.isFinite(ts) && ts >= ((run.created_at || now) - 45000);
+        });
+        if (candidates.length > 0) {
+          // Closest created run after dispatch
+          candidates.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+          ghRunObj = candidates[0];
+          githubRunId = String(ghRunObj.id);
+        }
+      }
+    } else {
+      const runRes = await fetch(
+        `https://api.github.com/repos/${owner}/${repo}/actions/runs/${encodeURIComponent(githubRunId)}`,
+        { headers: ghHeaders }
+      );
+      if (runRes.ok) {
+        ghRunObj = await runRes.json();
+      }
+    }
+
+    if (!ghRunObj) {
+      const updatedMeta = mergeMeta(run.meta_json, { last_gh_check_at: now });
+      await env.DB.prepare(`UPDATE ingest_runs SET meta_json = ? WHERE id = ?`).bind(updatedMeta, run.id).run();
+      return { ...run, meta_json: updatedMeta };
+    }
+
+    let runnerStep = meta.runner_step || "";
+    try {
+      const jobsRes = await fetch(
+        `https://api.github.com/repos/${owner}/${repo}/actions/runs/${encodeURIComponent(githubRunId)}/jobs?per_page=5`,
+        { headers: ghHeaders }
+      );
+      if (jobsRes.ok) {
+        const jobsJson = await jobsRes.json();
+        const job = (jobsJson.jobs || [])[0];
+        if (job && Array.isArray(job.steps)) {
+          const activeStep = job.steps.find(s => s.status === "in_progress") ||
+            [...job.steps].reverse().find(s => s.status === "completed");
+          if (activeStep && activeStep.name) {
+            runnerStep = activeStep.name;
+          }
+        }
+      }
+    } catch (_) {}
+
+    const ghStatus = String(ghRunObj.status || "").toLowerCase();
+    const ghConclusion = String(ghRunObj.conclusion || "").toLowerCase();
+    const nextMeta = mergeMeta(run.meta_json, {
+      last_gh_check_at: now,
+      runner_status: ghStatus,
+      runner_conclusion: ghConclusion,
+      runner_step: runnerStep
+    });
+
+    let nextStatus = run.status;
+    let nextPhase = run.phase || run.status;
+    let nextDetail = run.phase_detail || "";
+    let nextStartedAt = run.started_at;
+    let nextEndedAt = run.ended_at;
+
+    if (ghStatus === "in_progress" && run.status === "queued") {
+      nextStatus = "in_progress";
+      nextStartedAt = nextStartedAt || Date.parse(ghRunObj.run_started_at || ghRunObj.updated_at || "") || now;
+      if (!nextPhase || nextPhase === "queued") {
+        nextPhase = "setup";
+        nextDetail = runnerStep ? `GitHub Runner: ${runnerStep}` : "Runner started in GitHub Actions";
+      }
+    } else if (ghStatus === "queued" && !nextDetail) {
+      nextDetail = "Waiting for GitHub Actions runner...";
+    } else if (ghStatus === "completed") {
+      nextStatus = ghConclusion === "success" ? "completed" : "failed";
+      nextPhase = nextStatus;
+      nextDetail = ghConclusion === "success"
+        ? "GitHub Actions run finished"
+        : `GitHub Actions ${ghConclusion || "ended"} (${runnerStep || "workflow"})`;
+      nextEndedAt = Date.parse(ghRunObj.updated_at || "") || now;
+
+      if (nextStatus === "failed") {
+        await env.DB.prepare(`
+          UPDATE ingest_items
+          SET status = 'failed',
+              error = COALESCE(NULLIF(error, ''), ?),
+              ended_at = COALESCE(ended_at, ?),
+              updated_at = ?
+          WHERE run_id = ? AND status IN ('pending', 'downloading')
+        `).bind(`Stopped (${ghConclusion || "runner ended"})`, nextEndedAt, now, run.id).run();
+      }
+    }
+
+    await env.DB.prepare(`
+      UPDATE ingest_runs
+      SET github_run_id = ?,
+          status = ?,
+          phase = ?,
+          phase_detail = ?,
+          meta_json = ?,
+          started_at = COALESCE(started_at, ?),
+          ended_at = COALESCE(ended_at, ?),
+          updated_at = ?
+      WHERE id = ?
+    `).bind(
+      githubRunId,
+      nextStatus,
+      nextPhase,
+      nextDetail,
+      nextMeta,
+      nextStartedAt || null,
+      nextEndedAt || null,
+      now,
+      run.id
+    ).run();
+
+    return {
+      ...run,
+      github_run_id: githubRunId,
+      status: nextStatus,
+      phase: nextPhase,
+      phase_detail: nextDetail,
+      meta_json: nextMeta,
+      started_at: nextStartedAt || run.started_at,
+      ended_at: nextEndedAt || run.ended_at
+    };
+  } catch (_) {
+    return run;
+  }
+}
+
 export async function handleIngest(request, env, url) {
   if (!env || !env.DB) {
     return jsonResponse({
@@ -127,13 +329,32 @@ export async function handleIngest(request, env, url) {
       const runId = "run_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7);
       const now = Date.now();
       const totalTracks = targets.length;
+      const initialMeta = JSON.stringify({
+        submitted_targets: totalTracks,
+        last_telemetry_at: now
+      });
+
+      // Auto-close any abandoned runs older than 6 hours (GitHub max job lifetime)
+      const staleCutoff = now - (6 * 60 * 60 * 1000);
+      await env.DB.prepare(`
+        UPDATE ingest_runs
+        SET status = 'failed',
+            phase = 'failed',
+            phase_detail = 'Marked closed (exceeded 6h runner limit)',
+            ended_at = ?,
+            updated_at = ?
+        WHERE status IN ('queued', 'in_progress') AND created_at < ?
+      `).bind(now, now, staleCutoff).run();
 
       // A. Pre-populate D1: 1 row in ingest_runs, N rows in ingest_items
       const statements = [
         env.DB.prepare(`
-          INSERT INTO ingest_runs (id, github_run_id, status, total_tracks, succeeded_tracks, failed_tracks, format, bucket_id, created_at, updated_at)
-          VALUES (?, '', 'queued', ?, 0, 0, ?, ?, ?, ?)
-        `).bind(runId, totalTracks, format, bucketId, now, now)
+          INSERT INTO ingest_runs (
+            id, github_run_id, owner, repo, workflow, status, phase, phase_detail,
+            total_tracks, succeeded_tracks, failed_tracks, skipped_tracks, format, bucket_id, meta_json, created_at, updated_at
+          )
+          VALUES (?, '', ?, ?, ?, 'queued', 'queued', 'Waiting for GitHub Actions runner...', ?, 0, 0, 0, ?, ?, ?, ?, ?)
+        `).bind(runId, owner, repo, workflowFile, totalTracks, format, bucketId, initialMeta, now, now)
       ];
 
       for (let i = 0; i < targets.length; i++) {
@@ -150,7 +371,7 @@ export async function handleIngest(request, env, url) {
         );
       }
 
-      await env.DB.batch(statements);
+      await batchExecute(env.DB, statements);
 
       // B. Dispatch GitHub Actions Workflow
       const dispatchUrl = `https://api.github.com/repos/${owner}/${repo}/actions/workflows/${workflowFile}/dispatches`;
@@ -186,8 +407,14 @@ export async function handleIngest(request, env, url) {
         } catch (_) {}
 
         await env.DB.prepare(`
-          UPDATE ingest_runs SET status = 'failed', updated_at = ? WHERE id = ?
-        `).bind(Date.now(), runId).run();
+          UPDATE ingest_runs
+          SET status = 'failed',
+              phase = 'failed',
+              phase_detail = ?,
+              ended_at = ?,
+              updated_at = ?
+          WHERE id = ?
+        `).bind(errDetail, Date.now(), Date.now(), runId).run();
 
         return jsonResponse({ success: false, error: errDetail, run_id: runId }, ghResponse.status);
       }
@@ -221,6 +448,21 @@ export async function handleIngest(request, env, url) {
       const error = (body.error || "").trim();
       const sizeBytes = Number(body.size_bytes) || 0;
       const durationSeconds = Number(body.duration_seconds) || 0;
+      const phase = (body.phase || "").trim();
+      const phaseDetail = (body.phase_detail || "").trim();
+      const hasSkippedTracks = typeof body.skipped_tracks === "number" && Number.isFinite(body.skipped_tracks);
+      const skippedTracksBody = hasSkippedTracks ? Number(body.skipped_tracks) : null;
+      const metaPatch = {
+        last_telemetry_at: Date.now(),
+        ...(body.meta && typeof body.meta === "object" ? body.meta : {}),
+        ...(typeof body.warp_active === "boolean" ? { warp_active: body.warp_active } : {}),
+        ...(typeof body.warp_renews === "number" ? { warp_renews: body.warp_renews } : {}),
+        ...(typeof body.chunks_uploaded === "number" ? { chunks_uploaded: body.chunks_uploaded } : {}),
+        ...(typeof body.uploaded_media === "number" ? { uploaded_media: body.uploaded_media } : {}),
+        ...(typeof body.pre_skipped_archive === "number" ? { pre_skipped_archive: body.pre_skipped_archive } : {}),
+        ...(typeof body.skipped_filter === "number" ? { skipped_filter: body.skipped_filter } : {}),
+        ...(body.report_path ? { report_path: String(body.report_path) } : {})
+      };
       const now = Date.now();
 
       if (!runId && !githubRunId) {
@@ -250,10 +492,14 @@ export async function handleIngest(request, env, url) {
         const totalTracks = Number(body.total_tracks) || (trackIndex > 0 ? trackIndex : 1);
         const format = (body.format || "m4a").trim().toLowerCase();
         const bucketId = (body.bucket_id || "mnswa/trove_dataset").trim();
+        const mergedInitMeta = mergeMeta("{}", metaPatch);
 
         await env.DB.prepare(`
-          INSERT INTO ingest_runs (id, github_run_id, status, total_tracks, succeeded_tracks, failed_tracks, format, bucket_id, started_at, created_at, updated_at)
-          VALUES (?, ?, 'in_progress', ?, 0, 0, ?, ?, ?, ?, ?)
+          INSERT INTO ingest_runs (
+            id, github_run_id, status, phase, phase_detail, total_tracks, succeeded_tracks, failed_tracks, skipped_tracks,
+            format, bucket_id, meta_json, started_at, created_at, updated_at
+          )
+          VALUES (?, ?, 'in_progress', ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(id) DO UPDATE SET
             github_run_id = CASE WHEN ? != '' THEN ? ELSE github_run_id END,
             total_tracks = CASE WHEN ? > 0 AND total_tracks = 0 THEN ? ELSE total_tracks END,
@@ -261,9 +507,13 @@ export async function handleIngest(request, env, url) {
         `).bind(
           activeRunId,
           githubRunId,
+          phase || "setup",
+          phaseDetail || "Runner connected",
           totalTracks,
+          skippedTracksBody ?? 0,
           format,
           bucketId,
+          mergedInitMeta,
           now,
           now,
           now,
@@ -275,14 +525,13 @@ export async function handleIngest(request, env, url) {
         ).run();
 
         runRow = await env.DB.prepare(`SELECT * FROM ingest_runs WHERE id = ?`).bind(activeRunId).first();
-      } else {
-        // Link github_run_id if previously empty
-        if (githubRunId && (!runRow.github_run_id || runRow.github_run_id === "")) {
-          await env.DB.prepare(`
-            UPDATE ingest_runs SET github_run_id = ?, updated_at = ? WHERE id = ?
-          `).bind(githubRunId, now, activeRunId).run();
-        }
+      } else if (githubRunId && (!runRow.github_run_id || runRow.github_run_id === "")) {
+        await env.DB.prepare(`
+          UPDATE ingest_runs SET github_run_id = ?, updated_at = ? WHERE id = ?
+        `).bind(githubRunId, now, activeRunId).run();
       }
+
+      const nextMetaJson = mergeMeta(runRow?.meta_json, metaPatch);
 
       // Step 2: Handle lifecycle events
       // Case A: Entire Run Started
@@ -292,11 +541,118 @@ export async function handleIngest(request, env, url) {
           UPDATE ingest_runs
           SET status = 'in_progress',
               github_run_id = CASE WHEN ? != '' THEN ? ELSE github_run_id END,
+              phase = CASE WHEN ? != '' THEN ? ELSE COALESCE(NULLIF(phase, 'queued'), 'setup') END,
+              phase_detail = CASE WHEN ? != '' THEN ? ELSE phase_detail END,
               total_tracks = CASE WHEN ? > 0 THEN ? ELSE total_tracks END,
+              skipped_tracks = CASE WHEN ? >= 0 THEN ? ELSE skipped_tracks END,
+              meta_json = ?,
               started_at = COALESCE(started_at, ?),
               updated_at = ?
           WHERE id = ?
-        `).bind(githubRunId, githubRunId, totalTracks, totalTracks, now, now, activeRunId).run();
+        `).bind(
+          githubRunId, githubRunId,
+          phase, phase,
+          phaseDetail, phaseDetail,
+          totalTracks, totalTracks,
+          skippedTracksBody ?? -1, skippedTracksBody ?? 0,
+          nextMetaJson,
+          now,
+          now,
+          activeRunId
+        ).run();
+      }
+
+      // Case A2: Playlist/Channel Expanded into Track Queue
+      else if (event === "tracks_expanded") {
+        const expandedItems = Array.isArray(body.items) ? body.items : [];
+        const totalTracks = typeof body.total_tracks === "number" ? body.total_tracks : expandedItems.length;
+
+        // Replace untouched pending placeholder rows cleanly
+        await env.DB.prepare(`
+          DELETE FROM ingest_items WHERE run_id = ? AND status = 'pending'
+        `).bind(activeRunId).run();
+
+        if (expandedItems.length > 0) {
+          const itemFormat = (body.format || runRow?.format || "m4a").trim().toLowerCase();
+          const stmts = [];
+          for (let i = 0; i < expandedItems.length; i++) {
+            const it = expandedItems[i] || {};
+            const idx = Number(it.track_index) || (i + 1);
+            const itemUrl = String(it.url || "").trim();
+            if (!itemUrl) continue;
+            const derivedId = String(it.song_id || extractYouTubeId(itemUrl) || "").trim();
+            const itemTitle = String(it.title || (derivedId ? `YouTube (${derivedId})` : `Track #${idx}`)).trim();
+            const itemDur = Number(it.duration_seconds) || 0;
+            const itemId = `item_${activeRunId}_${idx}`;
+
+            stmts.push(
+              env.DB.prepare(`
+                INSERT INTO ingest_items (
+                  id, run_id, track_index, url, song_id, title, format, duration_seconds, status, created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                  url = excluded.url,
+                  song_id = CASE WHEN excluded.song_id != '' THEN excluded.song_id ELSE song_id END,
+                  title = CASE WHEN excluded.title != '' THEN excluded.title ELSE title END,
+                  duration_seconds = CASE WHEN excluded.duration_seconds > 0 THEN excluded.duration_seconds ELSE duration_seconds END,
+                  updated_at = excluded.updated_at
+              `).bind(itemId, activeRunId, idx, itemUrl, derivedId, itemTitle, itemFormat, itemDur, now, now)
+            );
+          }
+          if (stmts.length > 0) {
+            await batchExecute(env.DB, stmts, 40);
+          }
+        }
+
+        await env.DB.prepare(`
+          UPDATE ingest_runs
+          SET status = 'in_progress',
+              github_run_id = CASE WHEN ? != '' THEN ? ELSE github_run_id END,
+              phase = CASE WHEN ? != '' THEN ? ELSE 'downloading' END,
+              phase_detail = CASE WHEN ? != '' THEN ? ELSE phase_detail END,
+              total_tracks = ?,
+              skipped_tracks = CASE WHEN ? >= 0 THEN ? ELSE skipped_tracks END,
+              meta_json = ?,
+              started_at = COALESCE(started_at, ?),
+              updated_at = ?
+          WHERE id = ?
+        `).bind(
+          githubRunId, githubRunId,
+          phase, phase,
+          phaseDetail, phaseDetail,
+          totalTracks,
+          skippedTracksBody ?? -1, skippedTracksBody ?? 0,
+          nextMetaJson,
+          now,
+          now,
+          activeRunId
+        ).run();
+      }
+
+      // Case A3: Stage / Phase Progress Ping (WARP boot/renew, playlist expanding, HF chunk upload, report)
+      else if (event === "phase_update") {
+        await env.DB.prepare(`
+          UPDATE ingest_runs
+          SET status = CASE WHEN status = 'queued' THEN 'in_progress' ELSE status END,
+              github_run_id = CASE WHEN ? != '' THEN ? ELSE github_run_id END,
+              phase = CASE WHEN ? != '' THEN ? ELSE phase END,
+              phase_detail = CASE WHEN ? != '' THEN ? ELSE phase_detail END,
+              skipped_tracks = CASE WHEN ? >= 0 THEN ? ELSE skipped_tracks END,
+              meta_json = ?,
+              started_at = COALESCE(started_at, ?),
+              updated_at = ?
+          WHERE id = ?
+        `).bind(
+          githubRunId, githubRunId,
+          phase, phase,
+          phaseDetail, phaseDetail,
+          skippedTracksBody ?? -1, skippedTracksBody ?? 0,
+          nextMetaJson,
+          now,
+          now,
+          activeRunId
+        ).run();
       }
 
       // Case B: Individual Item Started
@@ -356,11 +712,14 @@ export async function handleIngest(request, env, url) {
         await env.DB.prepare(`
           UPDATE ingest_runs
           SET status = 'in_progress',
+              phase = CASE WHEN ? != '' THEN ? ELSE 'downloading' END,
+              phase_detail = CASE WHEN ? != '' THEN ? ELSE COALESCE(phase_detail, '') END,
+              meta_json = ?,
               started_at = COALESCE(started_at, ?),
               total_tracks = CASE WHEN ? > total_tracks THEN ? ELSE total_tracks END,
               updated_at = ?
           WHERE id = ?
-        `).bind(now, trackIndex, trackIndex, now, activeRunId).run();
+        `).bind(phase, phase, phaseDetail, phaseDetail, nextMetaJson, now, trackIndex, trackIndex, now, activeRunId).run();
       }
 
       // Case C: Individual Item Ended (Success, Failure, or Skipped)
@@ -445,42 +804,102 @@ export async function handleIngest(request, env, url) {
         // Dynamically recalculate run counts from ingest_items
         await env.DB.prepare(`
           UPDATE ingest_runs
-          SET succeeded_tracks = (SELECT COUNT(*) FROM ingest_items WHERE run_id = ? AND status IN ('succeeded', 'skipped_archive')),
+          SET succeeded_tracks = (SELECT COUNT(*) FROM ingest_items WHERE run_id = ? AND status = 'succeeded'),
               failed_tracks = (SELECT COUNT(*) FROM ingest_items WHERE run_id = ? AND status = 'failed'),
+              skipped_tracks = MAX(skipped_tracks, (SELECT COUNT(*) FROM ingest_items WHERE run_id = ? AND status = 'skipped_archive')),
               total_tracks = MAX(total_tracks, (SELECT COUNT(*) FROM ingest_items WHERE run_id = ?)),
+              phase = CASE WHEN ? != '' THEN ? ELSE phase END,
+              phase_detail = CASE WHEN ? != '' THEN ? ELSE phase_detail END,
+              meta_json = ?,
               updated_at = ?
           WHERE id = ?
-        `).bind(activeRunId, activeRunId, activeRunId, now, activeRunId).run();
+        `).bind(
+          activeRunId, activeRunId, activeRunId, activeRunId,
+          phase, phase,
+          phaseDetail, phaseDetail,
+          nextMetaJson,
+          now,
+          activeRunId
+        ).run();
       }
 
-      // Case D: Entire Run Ended
-      else if (event === "run_ended" || status === "completed" || status === "finished") {
-        const finalRunStatus = status === "failed" ? "failed" : "completed";
+      // Case D: Entire Run Ended / Failed
+      else if (event === "run_ended" || event === "run_failed" || status === "completed" || status === "finished" || status === "failed") {
+        const finalRunStatus = (event === "run_failed" || status === "failed") ? "failed" : "completed";
         const bodySucceeded = typeof body.succeeded_tracks === "number" ? body.succeeded_tracks : -1;
         const bodyFailed = typeof body.failed_tracks === "number" ? body.failed_tracks : -1;
+
+        if (finalRunStatus === "failed") {
+          await env.DB.prepare(`
+            UPDATE ingest_items
+            SET status = 'failed',
+                error = COALESCE(NULLIF(error, ''), ?),
+                ended_at = COALESCE(ended_at, ?),
+                updated_at = ?
+            WHERE run_id = ? AND status IN ('pending', 'downloading')
+          `).bind(error || "Run aborted before track could complete", now, now, activeRunId).run();
+        } else {
+          // If run completed cleanly with zero pending items left unaddressed, settle any orphan pending row
+          await env.DB.prepare(`
+            UPDATE ingest_items
+            SET status = 'skipped_archive',
+                ended_at = COALESCE(ended_at, ?),
+                updated_at = ?
+            WHERE run_id = ? AND status = 'pending'
+          `).bind(now, now, activeRunId).run();
+        }
 
         if (bodySucceeded >= 0 && bodyFailed >= 0) {
           await env.DB.prepare(`
             UPDATE ingest_runs
             SET status = ?,
+                phase = ?,
+                phase_detail = CASE WHEN ? != '' THEN ? ELSE phase_detail END,
                 ended_at = ?,
                 succeeded_tracks = ?,
                 failed_tracks = ?,
+                skipped_tracks = CASE WHEN ? >= 0 THEN ? ELSE skipped_tracks END,
                 total_tracks = MAX(total_tracks, ? + ?),
+                meta_json = ?,
                 updated_at = ?
             WHERE id = ?
-          `).bind(finalRunStatus, now, bodySucceeded, bodyFailed, bodySucceeded, bodyFailed, now, activeRunId).run();
+          `).bind(
+            finalRunStatus,
+            phase || finalRunStatus,
+            phaseDetail, phaseDetail,
+            now,
+            bodySucceeded,
+            bodyFailed,
+            skippedTracksBody ?? -1, skippedTracksBody ?? 0,
+            bodySucceeded, bodyFailed,
+            nextMetaJson,
+            now,
+            activeRunId
+          ).run();
         } else {
           await env.DB.prepare(`
             UPDATE ingest_runs
             SET status = ?,
+                phase = ?,
+                phase_detail = CASE WHEN ? != '' THEN ? ELSE phase_detail END,
                 ended_at = ?,
-                succeeded_tracks = (SELECT COUNT(*) FROM ingest_items WHERE run_id = ? AND status IN ('succeeded', 'skipped_archive')),
+                succeeded_tracks = (SELECT COUNT(*) FROM ingest_items WHERE run_id = ? AND status = 'succeeded'),
                 failed_tracks = (SELECT COUNT(*) FROM ingest_items WHERE run_id = ? AND status = 'failed'),
+                skipped_tracks = MAX(skipped_tracks, (SELECT COUNT(*) FROM ingest_items WHERE run_id = ? AND status = 'skipped_archive')),
                 total_tracks = MAX(total_tracks, (SELECT COUNT(*) FROM ingest_items WHERE run_id = ?)),
+                meta_json = ?,
                 updated_at = ?
             WHERE id = ?
-          `).bind(finalRunStatus, now, activeRunId, activeRunId, activeRunId, now, activeRunId).run();
+          `).bind(
+            finalRunStatus,
+            phase || finalRunStatus,
+            phaseDetail, phaseDetail,
+            now,
+            activeRunId, activeRunId, activeRunId, activeRunId,
+            nextMetaJson,
+            now,
+            activeRunId
+          ).run();
         }
       }
 
@@ -492,6 +911,42 @@ export async function handleIngest(request, env, url) {
   }
 
   // ===========================================================================
+  // 2b. POST /ingest/resolve — Manual close for stuck/orphaned run
+  // ===========================================================================
+  if (request.method === "POST" && pathname === "/ingest/resolve") {
+    try {
+      const body = await request.json().catch(() => ({}));
+      const targetRunId = String(body.run_id || "").trim();
+      if (!targetRunId) {
+        return jsonResponse({ success: false, error: "Missing run_id" }, 400);
+      }
+      const now = Date.now();
+      await env.DB.prepare(`
+        UPDATE ingest_items
+        SET status = 'failed',
+            error = COALESCE(NULLIF(error, ''), 'Closed manually by user'),
+            ended_at = COALESCE(ended_at, ?),
+            updated_at = ?
+        WHERE run_id = ? AND status IN ('pending', 'downloading')
+      `).bind(now, now, targetRunId).run();
+
+      await env.DB.prepare(`
+        UPDATE ingest_runs
+        SET status = 'failed',
+            phase = 'failed',
+            phase_detail = 'Manually closed as stalled',
+            ended_at = COALESCE(ended_at, ?),
+            updated_at = ?
+        WHERE id = ? AND status IN ('queued', 'in_progress')
+      `).bind(now, now, targetRunId).run();
+
+      return jsonResponse({ success: true, run_id: targetRunId }, 200);
+    } catch (err) {
+      return jsonResponse({ success: false, error: "Failed to resolve run: " + err.message }, 500);
+    }
+  }
+
+  // ===========================================================================
   // 3. GET /ingest/status (or /ingest/progress, /ingest) — Query Latest or Specific Run + Items
   // ===========================================================================
   if (request.method === "GET" && (pathname === "/ingest/status" || pathname === "/ingest/progress" || pathname === "/ingest")) {
@@ -499,26 +954,24 @@ export async function handleIngest(request, env, url) {
       const runId = url.searchParams.get("run_id") || url.searchParams.get("job_id") || url.searchParams.get("id");
       const githubRunId = url.searchParams.get("github_run_id") || url.searchParams.get("run_id_gh");
 
-      // Check if there is an active run in progress or queued
-      const activeRunning = await env.DB.prepare(`
-        SELECT * FROM ingest_runs
-        WHERE status IN ('in_progress', 'queued')
-        ORDER BY created_at DESC
-        LIMIT 1
-      `).first();
-
       let run = null;
-      if (activeRunning) {
-        // Always prioritize the active running batch
-        run = activeRunning;
-      } else if (runId) {
+      if (runId) {
         run = await env.DB.prepare(`SELECT * FROM ingest_runs WHERE id = ?`).bind(runId).first();
       } else if (githubRunId) {
         run = await env.DB.prepare(`SELECT * FROM ingest_runs WHERE github_run_id = ?`).bind(githubRunId).first();
+      } else {
+        const activeRunning = await env.DB.prepare(`
+          SELECT * FROM ingest_runs
+          WHERE status IN ('in_progress', 'queued')
+          ORDER BY created_at DESC
+          LIMIT 1
+        `).first();
+        if (activeRunning) {
+          run = activeRunning;
+        }
       }
 
       if (!run) {
-        // Default fallback: most recent run
         run = await env.DB.prepare(`
           SELECT * FROM ingest_runs
           ORDER BY created_at DESC
@@ -535,24 +988,30 @@ export async function handleIngest(request, env, url) {
         });
       }
 
+      const ghToken = (request.headers.get("X-GitHub-Token") || env.GH_TOKEN || env.GITHUB_TOKEN || "").trim();
+      if (ghToken && (run.status === "queued" || run.status === "in_progress")) {
+        run = await reconcileRunWithGitHub(run, env, ghToken);
+      }
+
       const itemsResult = await env.DB.prepare(`
         SELECT * FROM ingest_items WHERE run_id = ? ORDER BY track_index ASC
       `).bind(run.id).all();
 
       const items = itemsResult.results || [];
 
-      // Ensure counts in run object accurately reflect items
       if (items.length > 0) {
-        const computedSucceeded = items.filter(it => it.status === "succeeded" || it.status === "skipped_archive").length;
+        const computedSucceeded = items.filter(it => it.status === "succeeded").length;
+        const computedItemSkipped = items.filter(it => it.status === "skipped_archive").length;
         const computedFailed = items.filter(it => it.status === "failed").length;
-        run.succeeded_tracks = Math.max(run.succeeded_tracks || 0, computedSucceeded);
-        run.failed_tracks = Math.max(run.failed_tracks || 0, computedFailed);
-        run.total_tracks = Math.max(run.total_tracks || 0, items.length);
+        run.succeeded_tracks = Math.max(Number(run.succeeded_tracks || 0), computedSucceeded);
+        run.failed_tracks = Math.max(Number(run.failed_tracks || 0), computedFailed);
+        run.skipped_tracks = Math.max(Number(run.skipped_tracks || 0), computedItemSkipped);
+        run.total_tracks = Math.max(Number(run.total_tracks || 0), items.length);
       }
 
       return jsonResponse({
         success: true,
-        run: run,
+        run: hydrateRunObj(run),
         items: items
       }, 200);
 
@@ -573,7 +1032,7 @@ export async function handleIngest(request, env, url) {
 
       return jsonResponse({
         success: true,
-        runs: runsResult.results || []
+        runs: (runsResult.results || []).map(hydrateRunObj)
       }, 200);
 
     } catch (err) {
