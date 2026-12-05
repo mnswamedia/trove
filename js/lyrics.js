@@ -161,6 +161,7 @@ Field rules for "lines":
     currentData: null,
     activeLineIdx: -1,
     hasSyncedLines: false,
+    isSyncPickMode: false,
     _activeRequestId: 0,
     _lastManualScrollAt: 0,
     cache: new Map(), // `${trackPath}::${engine}` -> lyricsData
@@ -187,6 +188,8 @@ Field rules for "lines":
         btnOffsetPlusHalf: document.getElementById('btn-lyrics-offset-plus-half'),
         btnOffsetPlus1: document.getElementById('btn-lyrics-offset-plus-1'),
         btnOffsetReset: document.getElementById('btn-lyrics-offset-reset'),
+        btnTapSync: document.getElementById('btn-lyrics-tap-sync'),
+        btnTapSyncLabel: document.getElementById('btn-lyrics-tap-sync-label'),
         lyricsSourceBadge: document.getElementById('lyrics-source-badge'),
         lyricsScrollBody: document.getElementById('lyrics-scroll-body'),
         lyricsLoading: document.getElementById('lyrics-loading'),
@@ -344,6 +347,18 @@ Field rules for "lines":
       this.setSyncOffset(this.getSyncOffset() + deltaSec);
     },
 
+    setSyncPickMode(active) {
+      this.isSyncPickMode = Boolean(active && this.hasSyncedLines);
+      if (this.elements.btnTapSync) {
+        this.elements.btnTapSync.className = this.isSyncPickMode
+          ? 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-amber-500 bg-amber-500 text-white dark:bg-[#c6ac8f] dark:border-[#c6ac8f] dark:text-[#0e1116] text-[10px] font-mono font-bold shadow-xs animate-pulse transition cursor-pointer'
+          : 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-almond-cream/80 dark:border-[#282e3b] bg-almond-cream/40 dark:bg-[#181c25] text-[10px] font-mono font-semibold text-stone-brown dark:text-[#c6ac8f] hover:text-black dark:hover:text-white hover:bg-white dark:hover:bg-[#252b38] transition cursor-pointer';
+      }
+      if (this.elements.btnTapSyncLabel) {
+        this.elements.btnTapSyncLabel.innerText = this.isSyncPickMode ? 'Tap line...' : 'Sync Here';
+      }
+    },
+
     updateEngineSwitchUI() {
       const isGemini = this.engine === 'gemini';
       const activeCls = 'px-2 py-0.5 rounded-md transition cursor-pointer bg-white dark:bg-[#252b38] text-jet-black dark:text-[#f3f4f6] shadow-xs flex items-center gap-1';
@@ -441,6 +456,17 @@ Field rules for "lines":
         });
       }
 
+      if (this.elements.btnTapSync) {
+        this.elements.btnTapSync.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const next = !this.isSyncPickMode;
+          this.setSyncPickMode(next);
+          if (next && showToast) {
+            showToast('Tap the lyric line playing right now');
+          }
+        });
+      }
+
       if (this.elements.btnOffsetVal) {
         this.elements.btnOffsetVal.addEventListener('click', (e) => {
           e.stopPropagation();
@@ -509,6 +535,17 @@ Field rules for "lines":
 
           const player = window.Trove.player;
           const activeEl = player?.getActiveElement?.();
+          if (this.isSyncPickMode) {
+            const curTime = activeEl ? (activeEl.currentTime || 0) : 0;
+            const computedOffset = curTime - timeSec;
+            this.setSyncPickMode(false);
+            this.setSyncOffset(computedOffset);
+            if (showToast) {
+              showToast(`Lyrics synced (${this.formatSyncOffset(this.getSyncOffset())})`);
+            }
+            return;
+          }
+
           if (activeEl) {
             const seekTarget = Math.max(0, timeSec + this.getSyncOffset());
             activeEl.currentTime = seekTarget;
@@ -524,6 +561,7 @@ Field rules for "lines":
 
     switchTab(tab) {
       this.activeTab = tab;
+      if (tab !== 'lyrics') this.setSyncPickMode(false);
       this.updateTabUI();
 
       if (tab === 'lyrics') {
@@ -576,6 +614,7 @@ Field rules for "lines":
       this.currentData = null;
       this.activeLineIdx = -1;
       this.hasSyncedLines = false;
+      this.setSyncPickMode(false);
 
       if (this.activeTab === 'lyrics' && newTrack) {
         if (this.currentTrackPath !== newTrack.path) {
@@ -934,6 +973,7 @@ Field rules for "lines":
       const activeEngine = this.engine;
       const reqId = ++this._activeRequestId;
       this.currentTrackPath = track.path;
+      this.setSyncPickMode(false);
       const cacheKey = this.getCacheKey(track.path, activeEngine);
 
       // Preserve user-tuned sync offset across forced refreshes
