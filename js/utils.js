@@ -788,6 +788,22 @@
     }
   }
 
+  function updateUrlParams(updates) {
+    try {
+      if (!window.history || !window.history.replaceState) return;
+      const url = new URL(window.location.href);
+      for (const [k, v] of Object.entries(updates || {})) {
+        if (v === null || v === undefined || v === '') {
+          url.searchParams.delete(k);
+        } else {
+          url.searchParams.set(k, String(v));
+        }
+      }
+      const nextUrl = `${url.pathname}${url.search}${url.hash}`;
+      window.history.replaceState(window.history.state, '', nextUrl);
+    } catch (_) {}
+  }
+
   // Export to Trove namespace
   window.Trove.utils = {
     getFileInfo,
@@ -818,7 +834,8 @@
     clearLyricsIDB,
     getFavorites,
     isFavorite,
-    toggleFavorite
+    toggleFavorite,
+    updateUrlParams
   };
 
   // Backwards compatibility alias

@@ -319,8 +319,9 @@
       }
     } catch (_) {}
 
-    const cleanUrl = window.location.href.split('?')[0];
-    window.location.replace(`${cleanUrl}?_ts=${Date.now()}`);
+    const reloadUrl = new URL(window.location.href);
+    reloadUrl.searchParams.set('_ts', String(Date.now()));
+    window.location.replace(reloadUrl.toString());
   }
 
   // App Initialization
@@ -329,6 +330,9 @@
     initMobileMenu();
     initKeyboardShortcuts();
     initHistoryNavigation();
+    if (window.Trove.utils?.updateUrlParams) {
+      window.Trove.utils.updateUrlParams({ _ts: null });
+    }
 
     const repoIdDisplay = document.getElementById('repo-id-display');
     const modalRepoId = document.getElementById('modal-repo-id');

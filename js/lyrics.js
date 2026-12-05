@@ -200,6 +200,11 @@ Field rules for "lines":
 
       this.syncPreferencesFromStorage(false);
       this.setupEventListeners();
+
+      const urlTab = new URLSearchParams(window.location.search).get('tab');
+      if (urlTab === 'lyrics' && window.Trove.player?.isExpanded) {
+        this.switchTab('lyrics');
+      }
     },
 
     getEngineStorageKey() {
@@ -530,6 +535,11 @@ Field rules for "lines":
     switchTab(tab) {
       this.activeTab = tab;
       if (tab !== 'lyrics') this.setSyncPickMode(false);
+      if (window.Trove.utils?.updateUrlParams) {
+        window.Trove.utils.updateUrlParams({
+          tab: tab === 'lyrics' ? 'lyrics' : null
+        });
+      }
       this.updateTabUI();
 
       if (tab === 'lyrics') {

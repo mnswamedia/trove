@@ -1370,7 +1370,7 @@
       if (MotionAnim) MotionAnim.animateBottomBar(this.elements.bottomPlayBar);
     },
 
-    expand() {
+    expand(skipAnimation = false) {
       this.isExpanded = true;
       const mobileNavMenu = document.getElementById('mobile-nav-menu');
       const filterDropdownMenu = document.getElementById('filter-dropdown-menu');
@@ -1382,12 +1382,20 @@
         this.elements.expandedPlayer.classList.remove('translate-y-full');
         this.elements.expandedPlayer.classList.add('translate-y-0');
       }
+      if (window.Trove.utils?.updateUrlParams) {
+        window.Trove.utils.updateUrlParams({ player: 'expanded' });
+      }
       this.savePlaybackState();
-      if (MotionAnim) MotionAnim.animateExpandedOpen(this.elements.expandedPlayer, this.elements.expandedCoverArt);
+      if (!skipAnimation && MotionAnim) {
+        MotionAnim.animateExpandedOpen(this.elements.expandedPlayer, this.elements.expandedCoverArt);
+      }
     },
 
     minimize(skipAnimation = false) {
       this.isExpanded = false;
+      if (window.Trove.utils?.updateUrlParams) {
+        window.Trove.utils.updateUrlParams({ player: null, tab: null });
+      }
       this.savePlaybackState();
       if (this.elements.volumePopover) this.elements.volumePopover.classList.add('hidden');
       if (window.Trove.equalizer) window.Trove.equalizer.hide();
@@ -1680,6 +1688,11 @@
 
         this.showBottomBar();
         this.updatePlayStateUI();
+
+        const urlPlayer = new URLSearchParams(window.location.search).get('player');
+        if (urlPlayer === 'expanded' || (urlPlayer !== 'collapsed' && saved.isExpanded === true)) {
+          this.expand(true);
+        }
 
         refreshLucide(this.elements.bottomPlayBar);
         refreshLucide(this.elements.expandedPlayer);
