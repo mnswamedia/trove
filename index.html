@@ -551,34 +551,56 @@
 
         <!-- Lyrics View (Direct on background - no bordered box, matching cover art dimensions to prevent layout shift) -->
         <div id="expanded-lyrics-container" class="relative w-full max-w-full h-64 sm:h-80 max-h-[38vh] sm:max-h-[42vh] flex flex-col items-center justify-center select-text overflow-hidden hidden">
-          <!-- Subtle Floating Lyrics Actions (Top Right) -->
-          <div class="absolute top-0 right-1 flex items-center gap-1 z-20 text-stone-brown/60 dark:text-[#8b95a5]">
-            <span id="lyrics-source-badge" class="hidden">Lyrics</span>
-            <button id="btn-copy-lyrics" type="button" class="p-1.5 rounded-lg hover:text-black dark:hover:text-white hover:bg-almond-cream/40 dark:hover:bg-[#202532] transition cursor-pointer" title="Copy Lyrics to Clipboard">
-              <i data-lucide="copy" class="w-3.5 h-3.5"></i>
-            </button>
-            <button id="btn-refresh-lyrics" type="button" class="p-1.5 rounded-lg hover:text-black dark:hover:text-white hover:bg-almond-cream/40 dark:hover:bg-[#202532] transition cursor-pointer" title="Refresh Lyrics">
-              <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
-            </button>
+          <!-- Top Lyrics Controls Bar (Engine Switch, Script/Meaning Toggles, Copy/Refresh) -->
+          <div class="w-full px-2 pb-1.5 flex items-center justify-between gap-2 z-20 shrink-0 select-none">
+            <div class="flex items-center gap-1.5 min-w-0">
+              <!-- Engine Switch Pill: Standard vs Gemini AI -->
+              <div id="lyrics-engine-switch" class="inline-flex items-center p-0.5 rounded-lg bg-almond-cream/50 dark:bg-[#181c25] border border-almond-cream/80 dark:border-[#282e3b] text-[10px] font-semibold shadow-xs shrink-0" role="group" aria-label="Lyrics Engine">
+                <button id="btn-lyrics-mode-standard" type="button" class="px-2 py-0.5 rounded-md transition cursor-pointer bg-white dark:bg-[#252b38] text-jet-black dark:text-[#f3f4f6] shadow-xs" title="Standard Lyrics (YouTube Music + LRCLIB)">Standard</button>
+                <button id="btn-lyrics-mode-gemini" type="button" class="px-2 py-0.5 rounded-md transition cursor-pointer text-stone-brown dark:text-[#9aa4b2] hover:text-black dark:hover:text-white flex items-center gap-1" title="Gemini AI Lyrics (Original + Romanized + Meaning)">
+                  <i data-lucide="sparkles" class="w-2.5 h-2.5 text-amber-600 dark:text-[#c6ac8f]"></i>
+                  <span>Gemini</span>
+                </button>
+              </div>
+
+              <!-- Quick Display Toggles (Shown when Romanized / Meaning layers exist) -->
+              <div id="lyrics-layer-toggles" class="hidden inline-flex items-center gap-1 shrink-0">
+                <button id="btn-toggle-roman" type="button" class="px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold border transition cursor-pointer" title="Toggle Romanized Transliteration">Aa</button>
+                <button id="btn-toggle-meaning" type="button" class="px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold border transition cursor-pointer" title="Toggle Line-by-Line English Meaning">Mean</button>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-1 text-stone-brown/70 dark:text-[#8b95a5] shrink-0">
+              <span id="lyrics-source-badge" class="hidden sm:inline-block text-[10px] font-mono text-stone-brown/60 dark:text-[#758092] max-w-[120px] truncate mr-1">Lyrics</span>
+              <button id="btn-copy-lyrics" type="button" class="p-1.5 rounded-lg hover:text-black dark:hover:text-white hover:bg-almond-cream/40 dark:hover:bg-[#202532] transition cursor-pointer" title="Copy Lyrics to Clipboard">
+                <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+              </button>
+              <button id="btn-refresh-lyrics" type="button" class="p-1.5 rounded-lg hover:text-black dark:hover:text-white hover:bg-almond-cream/40 dark:hover:bg-[#202532] transition cursor-pointer" title="Refresh Lyrics">
+                <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+              </button>
+            </div>
           </div>
 
           <!-- Scrollable Lyrics Body (Directly on background with smooth edge fade) -->
-          <div id="lyrics-scroll-body" class="w-full h-full overflow-y-auto px-4 py-2 text-center font-sans focus:outline-none no-scrollbar lyrics-fade-mask">
+          <div id="lyrics-scroll-body" class="w-full flex-1 min-h-0 overflow-y-auto px-3 sm:px-4 py-4 text-center font-sans focus:outline-none no-scrollbar lyrics-fade-mask scroll-smooth">
             <!-- Loading State -->
             <div id="lyrics-loading" class="h-full flex flex-col items-center justify-center gap-2.5 text-stone-brown/60 dark:text-[#8b95a5] py-8">
               <i data-lucide="loader-2" class="w-6 h-6 animate-spin text-stone-brown dark:text-[#c6ac8f]"></i>
-              <span class="text-xs font-mono">Fetching lyrics...</span>
+              <span id="lyrics-loading-label" class="text-xs font-mono">Fetching lyrics...</span>
             </div>
 
             <!-- Empty / Error State -->
             <div id="lyrics-empty" class="h-full flex flex-col items-center justify-center gap-2 text-stone-brown/60 dark:text-[#8b95a5] py-8 hidden">
               <i data-lucide="file-question" class="w-7 h-7 text-stone-brown/40 dark:text-[#525d70]"></i>
-              <p id="lyrics-empty-message" class="text-xs font-medium">Lyrics not available for this track.</p>
-              <button id="btn-retry-lyrics" type="button" class="mt-1 px-3 py-1 rounded-lg text-xs font-semibold bg-jet-black text-white dark:bg-[#f3f4f6] dark:text-[#0e1116] transition shadow-xs cursor-pointer">Retry</button>
+              <p id="lyrics-empty-message" class="text-xs font-medium max-w-xs">Lyrics not available for this track.</p>
+              <div class="flex items-center gap-2 mt-1">
+                <button id="btn-retry-lyrics" type="button" class="px-3 py-1 rounded-lg text-xs font-semibold bg-jet-black text-white dark:bg-[#f3f4f6] dark:text-[#0e1116] transition shadow-xs cursor-pointer">Retry</button>
+                <button id="btn-lyrics-open-settings" type="button" class="px-3 py-1 rounded-lg text-xs font-semibold border border-khaki-beige dark:border-[#353c4d] text-stone-brown dark:text-[#c6ac8f] hover:bg-almond-cream/40 dark:hover:bg-[#202532] transition cursor-pointer hidden">Settings</button>
+              </div>
             </div>
 
-            <!-- Lyrics Content (Directly rendered on background) -->
-            <div id="lyrics-content" class="py-4 px-2 text-sm sm:text-base md:text-lg leading-relaxed sm:leading-loose whitespace-pre-line text-black/90 dark:text-[#f3f4f6] font-medium hidden select-text">
+            <!-- Lyrics Content (Plain or Synced Multi-Layer Lines) -->
+            <div id="lyrics-content" class="py-4 px-1 sm:px-2 text-sm sm:text-base leading-relaxed text-black/90 dark:text-[#f3f4f6] font-medium hidden select-text">
             </div>
           </div>
         </div>
@@ -1693,6 +1715,70 @@
               </div>
               <span id="worker-verify-status" class="text-[10px] text-stone-brown/60 dark:text-[#758092]">Sent via Authorization Bearer &amp; X-API-Key headers on every request.</span>
             </div>
+          </div>
+        </div>
+
+        <!-- Section 3.2: Lyrics Engine & Gemini AI -->
+        <div class="border-t border-almond-cream dark:border-[#262c38] pt-4 flex flex-col gap-3.5">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <span class="w-2 h-2 rounded-full bg-amber-500"></span>
+              <h3 class="text-xs font-bold uppercase tracking-wider text-black dark:text-[#f3f4f6]">Lyrics Engine &amp; Gemini AI</h3>
+            </div>
+            <span class="text-[10px] font-mono text-stone-brown/60 dark:text-[#758092]">Switch anytime in Lyrics tab</span>
+          </div>
+
+          <!-- Engine Toggle Switch -->
+          <div class="grid grid-cols-2 gap-2 p-1 rounded-xl border border-almond-cream/80 dark:border-[#2b3240] bg-almond-cream/25 dark:bg-[#181c25]">
+            <button type="button" id="settings-lyrics-engine-standard" class="px-3 py-2 rounded-lg text-xs font-semibold transition flex flex-col items-start text-left cursor-pointer bg-white dark:bg-[#252b38] text-jet-black dark:text-[#f3f4f6] shadow-xs">
+              <span>Standard</span>
+              <span class="text-[10px] font-normal text-stone-brown/70 dark:text-[#8b95a5]">YouTube Music + LRCLIB</span>
+            </button>
+            <button type="button" id="settings-lyrics-engine-gemini" class="px-3 py-2 rounded-lg text-xs font-semibold transition flex flex-col items-start text-left cursor-pointer text-stone-brown dark:text-[#9aa4b2] hover:text-black dark:hover:text-white">
+              <span class="flex items-center gap-1.5">
+                <i data-lucide="sparkles" class="w-3.5 h-3.5 text-amber-600 dark:text-[#c6ac8f]"></i>
+                <span>Gemini AI</span>
+              </span>
+              <span class="text-[10px] font-normal text-stone-brown/70 dark:text-[#8b95a5]">Dual script + line meaning + sync</span>
+            </button>
+          </div>
+          <input type="hidden" id="settings-lyrics-engine-value" value="standard">
+
+          <!-- Gemini API Key Input -->
+          <div class="flex flex-col gap-1.5">
+            <label for="gemini-api-key-input" class="text-xs font-semibold text-stone-brown dark:text-[#9aa4b2]">Gemini API Key (for Gemini AI Lyrics)</label>
+            <div class="relative flex items-center">
+              <input
+                type="password"
+                id="gemini-api-key-input"
+                name="gemini_token"
+                autocomplete="off"
+                placeholder="Paste your Google AI Studio / Gemini key (kept in browser only)"
+                class="w-full px-3 py-2 pr-10 font-mono text-xs bg-white dark:bg-[#1a1e26] border border-khaki-beige dark:border-[#353c4d] rounded-xl text-black dark:text-[#f3f4f6] focus:outline-none focus:ring-2 focus:ring-jet-black/20 dark:focus:ring-white/20 transition"
+              >
+              <button type="button" class="btn-toggle-token-eye absolute right-2.5 text-stone-brown dark:text-[#9aa4b2] hover:text-black dark:hover:text-white p-1" data-target="gemini-api-key-input" title="Toggle visibility">
+                <i data-lucide="eye" class="w-4 h-4"></i>
+              </button>
+            </div>
+            <span class="text-[10px] text-stone-brown/60 dark:text-[#758092]">Uses <code>gemini-3.5-flash-lite</code> with multi-turn LRCLIB + web search. Stored locally on your device.</span>
+          </div>
+
+          <!-- Dual Script & Meaning Display Preferences -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <label class="flex items-start gap-2.5 p-2.5 rounded-xl border border-almond-cream/80 dark:border-[#2b3240] bg-almond-cream/20 dark:bg-[#181c25] hover:bg-almond-cream/30 dark:hover:bg-[#1e2330] cursor-pointer transition select-none">
+              <input type="checkbox" id="chk-lyrics-roman" class="mt-0.5 rounded border-khaki-beige dark:border-[#353c4d] text-jet-black dark:text-[#c6ac8f] focus:ring-0" checked>
+              <div class="flex flex-col">
+                <span class="text-xs font-semibold text-black dark:text-[#f3f4f6]">Romanized Pronunciation</span>
+                <span class="text-[10px] text-stone-brown/70 dark:text-[#758092]">Show English letters alongside original script (e.g. &ldquo;Mujhko&rdquo;).</span>
+              </div>
+            </label>
+            <label class="flex items-start gap-2.5 p-2.5 rounded-xl border border-almond-cream/80 dark:border-[#2b3240] bg-almond-cream/20 dark:bg-[#181c25] hover:bg-almond-cream/30 dark:hover:bg-[#1e2330] cursor-pointer transition select-none">
+              <input type="checkbox" id="chk-lyrics-meaning" class="mt-0.5 rounded border-khaki-beige dark:border-[#353c4d] text-jet-black dark:text-[#c6ac8f] focus:ring-0" checked>
+              <div class="flex flex-col">
+                <span class="text-xs font-semibold text-black dark:text-[#f3f4f6]">Line-by-Line Meaning</span>
+                <span class="text-[10px] text-stone-brown/70 dark:text-[#758092]">Show English translation underneath each lyric line.</span>
+              </div>
+            </label>
           </div>
         </div>
 

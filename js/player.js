@@ -1834,6 +1834,10 @@
               if (this.elements.expandedTimeDuration) this.elements.expandedTimeDuration.innerText = durText;
             }
           }
+
+          if (window.Trove.lyrics && typeof window.Trove.lyrics.onTimeUpdate === 'function') {
+            window.Trove.lyrics.onTimeUpdate(cur);
+          }
         }
 
         // Throttled MediaSession position sync (every 5s) avoids excessive Android IPC churn

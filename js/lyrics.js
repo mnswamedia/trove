@@ -1,19 +1,168 @@
 /**
  * Trove Media Vault - Lyrics Module
- * On-demand lyrics fetching from Cloudflare Worker (YouTube Music + LRCLIB fallback).
- * Never pre-fetches; only loads when the user explicitly requests the Lyrics tab.
+ * Supports two switchable engines:
+ *   1. Standard: Worker (YouTube Music + LRCLIB) + direct LRCLIB fallback
+ *   2. Gemini AI: Multi-turn LRCLIB + web search loop via gemini-3.5-flash-lite
+ *      returning Original script, Romanized transliteration, Line-by-Line English meaning,
+ *      and synced [mm:ss.xx] timestamps when available.
  */
 (function() {
   window.Trove = window.Trove || {};
 
   const CONFIG = window.APP_CONFIG || {};
   const storage = CONFIG.storage || {};
-  const { showToast } = window.Trove.utils || {};
+  const { showToast, escapeHtml } = window.Trove.utils || {};
+
+  const GEMINI_MODEL = 'gemini-3.5-flash-lite';
+  const GEMINI_ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
+
+  const BROWSER_GEMINI_SYSTEM_PROMPT = `You are a music lyrics research & translation agent running inside a multi-turn loop (max 3 iterations).
+Your goal is to find REAL, ACCURATE, COMPLETE lyrics (and synced mm:ss.xx timestamps if available) for the requested song, then return them formatted with Original script, Romanized English, and Line-by-Line English Meaning.
+
+On EVERY turn, output ONLY a JSON object using one of these actions:
+
+1) Search LRCLIB for synced LRC timestamps & clean lyrics (1-2 queries):
+{
+  "action": "search",
+  "reason": "short note",
+  "queries": [{ "engine": "lrclib", "q": "song title artist" }]
+}
+
+2) Return final result once you have verified lyrics (NEVER invent timestamps!):
+{
+  "action": "done",
+  "found": true,
+  "title": "string",
+  "artist": "string",
+  "lang": "string",
+  "synced": true,
+  "source": "string",
+  "lines": [
+    ["00:09.40", "orig_script", "romanized_english", "english_meaning"]
+  ]
+}
+Field rules for "lines":
+- time: "mm:ss.xx" string ONLY from verified LRCLIB timestamps in tool results, else null.
+- orig_script: complete lyric line in original script (Devanagari/Gurmukhi/Shahmukhi/Sindhi/English).
+- romanized_english: phonetic transliteration in English alphabet (e.g. "मुझको" -> "Mujhko"). null if song is already English.
+- english_meaning: accurate, concise line-by-line English translation. null if song is already English.`;
+
+  function esc(str) {
+    if (typeof escapeHtml === 'function') return escapeHtml(String(str || ''));
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#039;');
+  }
+
+  function parseTimeTagToSec(rawTime) {
+    if (rawTime === null || rawTime === undefined || rawTime === '') return null;
+    if (typeof rawTime === 'number' && Number.isFinite(rawTime) && rawTime >= 0) return rawTime;
+    const cleaned = String(rawTime).replace(/[\[\]\s]/g, '').trim();
+    const hms = cleaned.match(/^(?:(\d+):)?(\d{1,2}):(\d{1,2}(?:\.\d+)?)$/);
+    if (hms) {
+      const h = hms[1] ? parseInt(hms[1], 10) : 0;
+      return h * 3600 + parseInt(hms[2], 10) * 60 + parseFloat(hms[3]);
+    }
+    const ms = cleaned.match(/^(\d{1,3}):(\d{1,2}(?:\.\d+)?)$/);
+    if (ms) {
+      return parseInt(ms[1], 10) * 60 + parseFloat(ms[2]);
+    }
+    return null;
+  }
+
+  function formatTimeTag(sec) {
+    if (sec === null || sec === undefined || !Number.isFinite(sec) || sec < 0) return null;
+    const mins = Math.floor(sec / 60);
+    const rem = (sec - mins * 60).toFixed(2).padStart(5, '0');
+    return `${String(mins).padStart(2, '0')}:${rem}`;
+  }
+
+  function parseLrcString(lrcText) {
+    if (!lrcText || typeof lrcText !== 'string') return [];
+    const lines = [];
+    for (const rawLine of lrcText.split(/\r?\n/)) {
+      const trimmed = rawLine.trim();
+      if (!trimmed) continue;
+      // Skip LRC metadata tags like [ti:...], [ar:...], [al:...], [by:...], [id:...]
+      if (/^\[(?:ti|ar|al|au|by|lt|id|length|offset|re|ve):/i.test(trimmed)) continue;
+
+      const tags = [...trimmed.matchAll(/\[(\d{1,3}:\d{2}(?:\.\d{1,3})?)\]/g)];
+      const text = trimmed.replace(/\[[^\]]*\]/g, '').trim();
+
+      if (tags.length > 0) {
+        if (!text) continue;
+        for (const m of tags) {
+          const sec = parseTimeTagToSec(m[1]);
+          if (sec !== null) {
+            lines.push({
+              timeSec: sec,
+              timeTag: formatTimeTag(sec),
+              orig: text,
+              roman: null,
+              meaning: null
+            });
+          }
+        }
+      } else if (lines.length > 0) {
+        // Join wrapped continuation lines onto preceding timed line
+        lines[lines.length - 1].orig = `${lines[lines.length - 1].orig} ${trimmed}`.trim();
+      }
+    }
+    lines.sort((a, b) => (a.timeSec ?? 0) - (b.timeSec ?? 0));
+    return lines;
+  }
+
+  function normalizeStructuredLines(rawLines) {
+    if (!Array.isArray(rawLines)) return [];
+    const out = [];
+    for (const row of rawLines) {
+      let rawTime = null;
+      let orig = '';
+      let roman = null;
+      let meaning = null;
+
+      if (Array.isArray(row)) {
+        rawTime = row[0] ?? null;
+        orig = String(row[1] ?? '').trim();
+        roman = row[2] ? String(row[2]).trim() : null;
+        meaning = row[3] ? String(row[3]).trim() : null;
+      } else if (row && typeof row === 'object') {
+        rawTime = row.timeSec ?? row.time ?? row.timeTag ?? null;
+        orig = String(row.orig ?? row.original ?? row.text ?? '').trim();
+        const rVal = row.roman ?? row.romanized;
+        const mVal = row.meaning ?? row.translation;
+        roman = rVal ? String(rVal).trim() : null;
+        meaning = mVal ? String(mVal).trim() : null;
+      }
+
+      if (!orig) continue;
+      const timeSec = parseTimeTagToSec(rawTime);
+      out.push({
+        timeSec,
+        timeTag: timeSec !== null ? formatTimeTag(timeSec) : null,
+        orig,
+        roman,
+        meaning
+      });
+    }
+    return out;
+  }
 
   const LyricsManager = {
     activeTab: 'cover', // 'cover' | 'lyrics'
+    engine: 'standard', // 'standard' | 'gemini'
+    showRoman: true,
+    showMeaning: true,
     currentTrackPath: null,
-    cache: new Map(), // trackPath -> { lyrics, plainLyrics, syncedLyrics, source, trackName, artistName }
+    currentData: null,
+    activeLineIdx: -1,
+    hasSyncedLines: false,
+    _activeRequestId: 0,
+    _lastManualScrollAt: 0,
+    cache: new Map(), // `${trackPath}::${engine}` -> lyricsData
     isLoading: false,
     elements: {},
 
@@ -24,18 +173,116 @@
         tabBtnLyrics: document.getElementById('tab-btn-lyrics'),
         coverContainer: document.getElementById('expanded-cover-art'),
         lyricsContainer: document.getElementById('expanded-lyrics-container'),
+        btnModeStandard: document.getElementById('btn-lyrics-mode-standard'),
+        btnModeGemini: document.getElementById('btn-lyrics-mode-gemini'),
+        layerToggles: document.getElementById('lyrics-layer-toggles'),
+        btnToggleRoman: document.getElementById('btn-toggle-roman'),
+        btnToggleMeaning: document.getElementById('btn-toggle-meaning'),
         lyricsSourceBadge: document.getElementById('lyrics-source-badge'),
         lyricsScrollBody: document.getElementById('lyrics-scroll-body'),
         lyricsLoading: document.getElementById('lyrics-loading'),
+        lyricsLoadingLabel: document.getElementById('lyrics-loading-label'),
         lyricsEmpty: document.getElementById('lyrics-empty'),
         lyricsEmptyMessage: document.getElementById('lyrics-empty-message'),
+        btnOpenSettings: document.getElementById('btn-lyrics-open-settings'),
         lyricsContent: document.getElementById('lyrics-content'),
         btnCopyLyrics: document.getElementById('btn-copy-lyrics'),
         btnRefreshLyrics: document.getElementById('btn-refresh-lyrics'),
         btnRetryLyrics: document.getElementById('btn-retry-lyrics')
       };
 
+      this.syncPreferencesFromStorage(false);
       this.setupEventListeners();
+    },
+
+    getEngineStorageKey() {
+      return storage.lyricsEngineKey || 'trove_lyrics_engine';
+    },
+
+    getGeminiApiKey() {
+      return (localStorage.getItem(storage.geminiApiKey || 'trove_gemini_api_key') || '').trim();
+    },
+
+    getCacheKey(trackPath, engine = this.engine) {
+      return `${trackPath}::${engine}`;
+    },
+
+    syncPreferencesFromStorage(shouldReloadIfOpen = false) {
+      const savedEngine = (localStorage.getItem(this.getEngineStorageKey()) || 'standard').toLowerCase();
+      this.engine = savedEngine === 'gemini' ? 'gemini' : 'standard';
+      this.showRoman = localStorage.getItem(storage.lyricsShowRomanKey || 'trove_lyrics_show_roman') !== 'false';
+      this.showMeaning = localStorage.getItem(storage.lyricsShowMeaningKey || 'trove_lyrics_show_meaning') !== 'false';
+
+      this.updateEngineSwitchUI();
+      this.updateLayerToggleUI();
+
+      if (this.activeTab === 'lyrics') {
+        const track = window.Trove.player?.currentTrack || null;
+        if (shouldReloadIfOpen && track) {
+          this.fetchLyrics(false);
+        } else if (this.currentData) {
+          this.renderLyrics(this.currentData);
+        }
+      }
+    },
+
+    setEngine(nextEngine) {
+      const normalized = nextEngine === 'gemini' ? 'gemini' : 'standard';
+      if (this.engine === normalized && this.currentData) return;
+
+      this.engine = normalized;
+      localStorage.setItem(this.getEngineStorageKey(), normalized);
+      this.updateEngineSwitchUI();
+
+      if (window.Trove.settings && typeof window.Trove.settings.setLyricsEngineSelection === 'function') {
+        window.Trove.settings.setLyricsEngineSelection(normalized);
+      }
+
+      if (this.activeTab === 'lyrics') {
+        const track = window.Trove.player?.currentTrack || null;
+        if (track) {
+          this.fetchLyrics(false);
+        }
+      }
+    },
+
+    toggleLayer(layer) {
+      if (layer === 'roman') {
+        this.showRoman = !this.showRoman;
+        localStorage.setItem(storage.lyricsShowRomanKey || 'trove_lyrics_show_roman', this.showRoman ? 'true' : 'false');
+      } else if (layer === 'meaning') {
+        this.showMeaning = !this.showMeaning;
+        localStorage.setItem(storage.lyricsShowMeaningKey || 'trove_lyrics_show_meaning', this.showMeaning ? 'true' : 'false');
+      }
+      this.updateLayerToggleUI();
+      if (this.currentData) {
+        this.renderLyrics(this.currentData);
+      }
+    },
+
+    updateEngineSwitchUI() {
+      const isGemini = this.engine === 'gemini';
+      const activeCls = 'px-2 py-0.5 rounded-md transition cursor-pointer bg-white dark:bg-[#252b38] text-jet-black dark:text-[#f3f4f6] shadow-xs flex items-center gap-1';
+      const inactiveCls = 'px-2 py-0.5 rounded-md transition cursor-pointer text-stone-brown dark:text-[#9aa4b2] hover:text-black dark:hover:text-white flex items-center gap-1';
+
+      if (this.elements.btnModeStandard) {
+        this.elements.btnModeStandard.className = isGemini ? inactiveCls : activeCls;
+      }
+      if (this.elements.btnModeGemini) {
+        this.elements.btnModeGemini.className = isGemini ? activeCls : inactiveCls;
+      }
+    },
+
+    updateLayerToggleUI() {
+      const onCls = 'px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold border transition cursor-pointer bg-jet-black text-white border-jet-black dark:bg-[#c6ac8f] dark:text-[#0e1116] dark:border-[#c6ac8f]';
+      const offCls = 'px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold border transition cursor-pointer bg-transparent text-stone-brown/70 border-almond-cream dark:text-[#8b95a5] dark:border-[#2b3240] hover:text-black dark:hover:text-white';
+
+      if (this.elements.btnToggleRoman) {
+        this.elements.btnToggleRoman.className = this.showRoman ? onCls : offCls;
+      }
+      if (this.elements.btnToggleMeaning) {
+        this.elements.btnToggleMeaning.className = this.showMeaning ? onCls : offCls;
+      }
     },
 
     setupEventListeners() {
@@ -53,6 +300,34 @@
         });
       }
 
+      if (this.elements.btnModeStandard) {
+        this.elements.btnModeStandard.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.setEngine('standard');
+        });
+      }
+
+      if (this.elements.btnModeGemini) {
+        this.elements.btnModeGemini.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.setEngine('gemini');
+        });
+      }
+
+      if (this.elements.btnToggleRoman) {
+        this.elements.btnToggleRoman.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.toggleLayer('roman');
+        });
+      }
+
+      if (this.elements.btnToggleMeaning) {
+        this.elements.btnToggleMeaning.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.toggleLayer('meaning');
+        });
+      }
+
       if (this.elements.btnRefreshLyrics) {
         this.elements.btnRefreshLyrics.addEventListener('click', (e) => {
           e.stopPropagation();
@@ -67,10 +342,53 @@
         });
       }
 
+      if (this.elements.btnOpenSettings) {
+        this.elements.btnOpenSettings.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (window.Trove.settings && typeof window.Trove.settings.open === 'function') {
+            window.Trove.settings.open();
+            setTimeout(() => {
+              document.getElementById('gemini-api-key-input')?.focus();
+            }, 150);
+          }
+        });
+      }
+
       if (this.elements.btnCopyLyrics) {
         this.elements.btnCopyLyrics.addEventListener('click', (e) => {
           e.stopPropagation();
           this.copyLyrics();
+        });
+      }
+
+      // Pause auto-scroll briefly when user manually scrolls lyrics
+      if (this.elements.lyricsScrollBody) {
+        const markManualScroll = () => {
+          this._lastManualScrollAt = Date.now();
+        };
+        this.elements.lyricsScrollBody.addEventListener('wheel', markManualScroll, { passive: true });
+        this.elements.lyricsScrollBody.addEventListener('touchstart', markManualScroll, { passive: true });
+      }
+
+      // Tap any synced line to seek audio/video directly
+      if (this.elements.lyricsContent) {
+        this.elements.lyricsContent.addEventListener('click', (e) => {
+          const lineEl = e.target.closest('.lyric-line[data-time-sec]');
+          if (!lineEl) return;
+          const timeSec = parseFloat(lineEl.dataset.timeSec);
+          if (!Number.isFinite(timeSec) || timeSec < 0) return;
+          e.stopPropagation();
+
+          const player = window.Trove.player;
+          const activeEl = player?.getActiveElement?.();
+          if (activeEl) {
+            activeEl.currentTime = timeSec;
+            this._lastManualScrollAt = 0;
+            this.onTimeUpdate(timeSec);
+            if (activeEl.paused && typeof player.togglePlayPause === 'function') {
+              player.togglePlayPause();
+            }
+          }
         });
       }
     },
@@ -88,11 +406,11 @@
           return;
         }
 
-        // On-demand: check if cached, else fetch
-        if (this.currentTrackPath !== currentTrack.path || !this.cache.has(currentTrack.path)) {
+        const cacheKey = this.getCacheKey(currentTrack.path, this.engine);
+        if (this.currentTrackPath !== currentTrack.path || !this.cache.has(cacheKey)) {
           this.fetchLyrics(false);
         } else {
-          this.renderLyrics(this.cache.get(currentTrack.path));
+          this.renderLyrics(this.cache.get(cacheKey));
         }
       }
     },
@@ -101,35 +419,23 @@
       const isLyrics = this.activeTab === 'lyrics';
 
       if (this.elements.tabBtnCover) {
-        if (isLyrics) {
-          this.elements.tabBtnCover.className = 'px-3 py-1 rounded-lg text-xs font-medium transition text-stone-brown dark:text-[#9aa4b2] hover:text-black dark:hover:text-white flex items-center gap-1.5';
-        } else {
-          this.elements.tabBtnCover.className = 'px-3 py-1 rounded-lg text-xs font-semibold transition bg-white dark:bg-[#252b38] text-jet-black dark:text-[#f3f4f6] shadow-sm flex items-center gap-1.5';
-        }
+        this.elements.tabBtnCover.className = isLyrics
+          ? 'px-3 py-1 rounded-lg text-xs font-medium transition text-stone-brown dark:text-[#9aa4b2] hover:text-black dark:hover:text-white flex items-center gap-1.5'
+          : 'px-3 py-1 rounded-lg text-xs font-semibold transition bg-white dark:bg-[#252b38] text-jet-black dark:text-[#f3f4f6] shadow-sm flex items-center gap-1.5';
       }
 
       if (this.elements.tabBtnLyrics) {
-        if (isLyrics) {
-          this.elements.tabBtnLyrics.className = 'px-3 py-1 rounded-lg text-xs font-semibold transition bg-white dark:bg-[#252b38] text-jet-black dark:text-[#f3f4f6] shadow-sm flex items-center gap-1.5';
-        } else {
-          this.elements.tabBtnLyrics.className = 'px-3 py-1 rounded-lg text-xs font-medium transition text-stone-brown dark:text-[#9aa4b2] hover:text-black dark:hover:text-white flex items-center gap-1.5';
-        }
+        this.elements.tabBtnLyrics.className = isLyrics
+          ? 'px-3 py-1 rounded-lg text-xs font-semibold transition bg-white dark:bg-[#252b38] text-jet-black dark:text-[#f3f4f6] shadow-sm flex items-center gap-1.5'
+          : 'px-3 py-1 rounded-lg text-xs font-medium transition text-stone-brown dark:text-[#9aa4b2] hover:text-black dark:hover:text-white flex items-center gap-1.5';
       }
 
       if (this.elements.coverContainer) {
-        if (isLyrics) {
-          this.elements.coverContainer.classList.add('hidden');
-        } else {
-          this.elements.coverContainer.classList.remove('hidden');
-        }
+        this.elements.coverContainer.classList.toggle('hidden', isLyrics);
       }
 
       if (this.elements.lyricsContainer) {
-        if (isLyrics) {
-          this.elements.lyricsContainer.classList.remove('hidden');
-        } else {
-          this.elements.lyricsContainer.classList.add('hidden');
-        }
+        this.elements.lyricsContainer.classList.toggle('hidden', !isLyrics);
       }
 
       if (window.lucide) {
@@ -138,13 +444,353 @@
     },
 
     onTrackChanged(newTrack) {
-      // ONLY load lyrics if the user currently has the Lyrics tab active.
-      // If on the Cover tab, do NOT pre-fetch anything!
+      this.currentData = null;
+      this.activeLineIdx = -1;
+      this.hasSyncedLines = false;
+
       if (this.activeTab === 'lyrics' && newTrack) {
         if (this.currentTrackPath !== newTrack.path) {
           this.fetchLyrics(false);
         }
       }
+    },
+
+    parseTrackMetadata(track) {
+      const cleanName = (track.name || '')
+        .replace(/\.[a-zA-Z0-9]+$/, '')
+        .replace(/\[[A-Za-z0-9_-]{11}\]/g, '')
+        .trim();
+
+      let trackTitle = cleanName;
+      let artistName = track.artist || null;
+
+      if (cleanName.includes(' - ')) {
+        const parts = cleanName.split(' - ');
+        if (!artistName) artistName = parts[0].trim();
+        trackTitle = parts.slice(1).join(' - ').trim();
+      }
+
+      const baseName = track.name
+        ? track.name.replace(/\.[a-zA-Z0-9]+$/, '').trim()
+        : track.path.split('/').pop().replace(/\.[a-zA-Z0-9]+$/, '').trim();
+      const safeStem = baseName.replace(/[^\w\s\-\.\(\)]/gi, '_').trim();
+
+      return { cleanName, trackTitle, artistName, safeStem };
+    },
+
+    async fetchStandardLyrics(track, meta, forceRefresh, videoId) {
+      const { trackTitle, artistName } = meta;
+      const workerUrl =
+        (CONFIG.getWorkerEndpoint ? CONFIG.getWorkerEndpoint('/lyrics') : null) ||
+        localStorage.getItem(storage.workerLyricsUrlKey) ||
+        localStorage.getItem(storage.workerBaseUrlKey) ||
+        '';
+      const workerToken = CONFIG.getWorkerToken ? CONFIG.getWorkerToken() : (localStorage.getItem(storage.workerTokenKey) || '').trim();
+
+      let lyricsData = null;
+
+      if (workerUrl && workerToken) {
+        try {
+          const normalizedUrl = workerUrl.replace(/\/+$/, '');
+          const lyricsEndpoint = /\/lyrics$/i.test(normalizedUrl) ? normalizedUrl : `${normalizedUrl}/lyrics`;
+          const u = new URL(lyricsEndpoint);
+          if (videoId) u.searchParams.set('videoId', videoId);
+          if (trackTitle) u.searchParams.set('title', trackTitle);
+          if (artistName) u.searchParams.set('artist', artistName);
+          if (track.durationSeconds) u.searchParams.set('duration', String(track.durationSeconds));
+          if (forceRefresh) u.searchParams.set('fresh', '1');
+
+          const headers = CONFIG.getWorkerAuthHeaders
+            ? CONFIG.getWorkerAuthHeaders({ 'Accept': 'application/json' })
+            : {
+                'Accept': 'application/json',
+                'Authorization': `Bearer ${workerToken}`,
+                'X-API-Key': workerToken
+              };
+
+          const res = await fetch(u.toString(), {
+            headers,
+            cache: forceRefresh ? 'no-store' : 'default'
+          });
+          if (res.ok) {
+            this._authWarned = false;
+            const json = await res.json();
+            if (json && json.success && json.lyrics) {
+              lyricsData = json;
+            }
+          } else if ((res.status === 401 || res.status === 503) && !this._authWarned) {
+            this._authWarned = true;
+            console.warn(`Lyrics Worker auth failed (${res.status}); falling back to LRCLIB.`);
+            if (showToast) showToast('Worker Lyrics auth failed — check API Secret in Settings');
+          }
+        } catch (workerErr) {
+          console.warn('Lyrics Worker fetch note:', workerErr);
+        }
+      } else if (workerUrl && !workerToken && !this._authWarned) {
+        this._authWarned = true;
+        console.warn('Cloudflare Worker URL set without API Secret; skipping Worker for lyrics.');
+      }
+
+      if (!lyricsData) {
+        try {
+          const query = [trackTitle, artistName].filter(Boolean).join(' ');
+          const lrclibUrl = `https://lrclib.net/api/search?q=${encodeURIComponent(query)}`;
+          const lRes = await fetch(lrclibUrl, {
+            headers: { 'User-Agent': 'Trove-Media-Vault/1.0 (https://github.com/mnswa/trove)' }
+          });
+
+          if (lRes.ok) {
+            const list = await lRes.json();
+            if (Array.isArray(list) && list.length > 0) {
+              const match = list.find((x) => x.syncedLyrics || x.plainLyrics) || list[0];
+              if (match && (match.plainLyrics || match.syncedLyrics)) {
+                const plain =
+                  match.plainLyrics ||
+                  match.syncedLyrics.replace(/\[\d{2}:\d{2}(?:\.\d{1,3})?\]\s*/g, '').trim();
+                lyricsData = {
+                  success: true,
+                  engine: 'standard',
+                  lyrics: plain,
+                  plainLyrics: plain,
+                  syncedLyrics: match.syncedLyrics || null,
+                  source: 'LRCLIB',
+                  trackName: match.trackName || trackTitle,
+                  artistName: match.artistName || artistName
+                };
+              }
+            }
+          }
+        } catch (_) {}
+      }
+
+      return lyricsData;
+    },
+
+    async searchLrclibDirect(query) {
+      const cleanQ = String(query || '').trim();
+      if (!cleanQ) return [];
+      try {
+        const res = await fetch(`https://lrclib.net/api/search?q=${encodeURIComponent(cleanQ)}`, {
+          headers: { 'User-Agent': 'Trove-Media-Vault/1.0 (https://github.com/mnswa/trove)' }
+        });
+        if (!res.ok) return [];
+        const list = await res.json();
+        if (!Array.isArray(list)) return [];
+        const out = [];
+        for (const item of list) {
+          if (!item || (!item.syncedLyrics && !item.plainLyrics)) continue;
+          out.push({
+            id: item.id,
+            trackName: item.trackName,
+            artistName: item.artistName,
+            duration: item.duration,
+            syncedLyrics: item.syncedLyrics ? String(item.syncedLyrics).slice(0, 4500) : null,
+            plainLyrics: !item.syncedLyrics && item.plainLyrics ? String(item.plainLyrics).slice(0, 4500) : null
+          });
+          if (out.length >= 2) break;
+        }
+        return out;
+      } catch (_) {
+        return [];
+      }
+    },
+
+    async callGeminiDirectStep(geminiKey, contents, retries = 2) {
+      const payload = {
+        systemInstruction: { parts: [{ text: BROWSER_GEMINI_SYSTEM_PROMPT }] },
+        contents,
+        generationConfig: {
+          temperature: 0,
+          maxOutputTokens: 8192,
+          responseMimeType: 'application/json',
+          thinkingConfig: { thinkingLevel: 'minimal' }
+        }
+      };
+
+      for (let attempt = 0; attempt <= retries; attempt++) {
+        const res = await fetch(GEMINI_ENDPOINT, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-goog-api-key': geminiKey
+          },
+          body: JSON.stringify(payload)
+        });
+
+        if (res.ok) {
+          return await res.json();
+        }
+
+        const errText = await res.text().catch(() => '');
+        if ((res.status === 429 || res.status === 500 || res.status === 503) && attempt < retries) {
+          await new Promise(r => setTimeout(r, 1500 * (attempt + 1)));
+          continue;
+        }
+        throw new Error(`Gemini API HTTP ${res.status}: ${errText.slice(0, 200)}`);
+      }
+      throw new Error('Gemini API exhausted retries');
+    },
+
+    async fetchGeminiLyricsBrowserFallback(track, meta, geminiKey, videoId) {
+      const { trackTitle, artistName } = meta;
+      const maxIters = 3;
+      const prompt = `Find complete accurate lyrics + timestamps (if any) and produce Original, Romanized, and English Meaning for: "${trackTitle}"` +
+        (artistName ? ` by "${artistName}"` : '') +
+        (track.durationSeconds ? `\nTrack duration: ~${Math.round(track.durationSeconds)}s` : '');
+
+      const contents = [{ role: 'user', parts: [{ text: prompt }] }];
+
+      for (let step = 1; step <= maxIters + 1; step++) {
+        const body = await this.callGeminiDirectStep(geminiKey, contents);
+        const cand = body?.candidates?.[0] || {};
+        const rawText = (cand?.content?.parts || [])
+          .filter(p => !p.thought)
+          .map(p => p.text || '')
+          .join('')
+          .trim();
+        if (!rawText) throw new Error('Gemini returned an empty response.');
+
+        contents.push({ role: 'model', parts: [{ text: rawText }] });
+
+        const cleaned = rawText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+        const cmd = JSON.parse(cleaned);
+
+        if (cmd.action === 'done') {
+          const lines = normalizeStructuredLines(cmd.lines);
+          if (!cmd.found || lines.length === 0) return null;
+          const lrcLines = lines.filter(l => l.timeTag).map(l => `[${l.timeTag}] ${l.orig}`);
+          const plain = lines.map(l => l.orig).join('\n');
+          return {
+            success: true,
+            engine: 'gemini',
+            videoId: videoId || null,
+            lang: cmd.lang || null,
+            synced: lrcLines.length > 0,
+            source: cmd.source ? `Gemini AI (${cmd.source})` : 'Gemini AI',
+            trackName: cmd.title || trackTitle,
+            artistName: cmd.artist || artistName,
+            lines,
+            syncedLyrics: lrcLines.length > 0 ? lrcLines.join('\n') : null,
+            plainLyrics: plain,
+            lyrics: plain
+          };
+        }
+
+        if (step >= maxIters) {
+          contents.push({
+            role: 'user',
+            parts: [{ text: "Iteration limit reached. Return action='done' now using the best verified lyrics gathered so far." }]
+          });
+          continue;
+        }
+
+        if (cmd.action === 'search' && Array.isArray(cmd.queries)) {
+          const searchOutputs = await Promise.all(
+            cmd.queries.slice(0, 2).map(async (qObj) => {
+              const qStr = String(qObj?.q || '').trim();
+              const results = await this.searchLrclibDirect(qStr);
+              return { engine: 'lrclib', q: qStr, results };
+            })
+          );
+          contents.push({
+            role: 'user',
+            parts: [{ text: 'Tool results:\n' + JSON.stringify({ search_results: searchOutputs }) }]
+          });
+        } else {
+          break;
+        }
+      }
+      return null;
+    },
+
+    async fetchGeminiLyrics(track, meta, forceRefresh, videoId, geminiKey) {
+      const { trackTitle, artistName } = meta;
+      const workerUrl =
+        (CONFIG.getWorkerEndpoint ? CONFIG.getWorkerEndpoint('/lyrics') : null) ||
+        localStorage.getItem(storage.workerLyricsUrlKey) ||
+        localStorage.getItem(storage.workerBaseUrlKey) ||
+        '';
+      const workerToken = CONFIG.getWorkerToken ? CONFIG.getWorkerToken() : (localStorage.getItem(storage.workerTokenKey) || '').trim();
+
+      // 1. Prefer Cloudflare Worker (/lyrics POST with engine: 'gemini') so DuckDuckGo + web scraping work without CORS
+      if (workerUrl && workerToken) {
+        try {
+          const normalizedUrl = workerUrl.replace(/\/+$/, '');
+          const lyricsEndpoint = /\/lyrics$/i.test(normalizedUrl) ? normalizedUrl : `${normalizedUrl}/lyrics`;
+
+          const headers = CONFIG.getWorkerAuthHeaders
+            ? CONFIG.getWorkerAuthHeaders({
+                'Accept': 'application/json',
+                'Content-Type': 'application/json',
+                'X-Gemini-Key': geminiKey
+              })
+            : {
+                'Accept': 'application/json',
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${workerToken}`,
+                'X-API-Key': workerToken,
+                'X-Gemini-Key': geminiKey
+              };
+
+          const res = await fetch(lyricsEndpoint, {
+            method: 'POST',
+            headers,
+            cache: 'no-store',
+            body: JSON.stringify({
+              engine: 'gemini',
+              videoId: videoId || null,
+              title: trackTitle,
+              artist: artistName,
+              duration: track.durationSeconds || null,
+              fresh: Boolean(forceRefresh)
+            })
+          });
+
+          if (res.ok) {
+            const json = await res.json();
+            if (json && json.success && json.engine === 'gemini' && Array.isArray(json.lines) && json.lines.length > 0) {
+              return json;
+            }
+          } else if (res.status === 401 || res.status === 503) {
+            console.warn(`Worker AI Lyrics auth note (${res.status}); falling back to browser-direct Gemini loop.`);
+          } else if (res.status === 502) {
+            const errJson = await res.json().catch(() => null);
+            if (errJson?.error) throw new Error(errJson.error);
+          }
+        } catch (workerErr) {
+          console.warn('Worker Gemini lyrics note, trying browser-direct loop:', workerErr);
+        }
+      }
+
+      // 2. Zero-config / Legacy-Worker fallback: direct browser Gemini + LRCLIB loop
+      return await this.fetchGeminiLyricsBrowserFallback(track, meta, geminiKey, videoId);
+    },
+
+    async fetchHFCachedLyrics(repo, token, fileName) {
+      if (!repo || !repo.id || !fileName) return null;
+      const isBucket = repo.isBucket !== false;
+      const headers = token ? { 'Authorization': `Bearer ${token}` } : {};
+      const candidateUrls = isBucket
+        ? [
+            `https://huggingface.co/api/buckets/${repo.id}/raw/lyrics/${encodeURIComponent(fileName)}`,
+            `https://huggingface.co/buckets/${repo.id}/resolve/lyrics/${encodeURIComponent(fileName)}`
+          ]
+        : [
+            `https://huggingface.co/datasets/${repo.id}/raw/${repo.branch || 'main'}/lyrics/${encodeURIComponent(fileName)}`
+          ];
+
+      for (const hfRawUrl of candidateUrls) {
+        try {
+          const hfRes = await fetch(hfRawUrl, { headers });
+          if (hfRes.ok) {
+            const hfJson = await hfRes.json();
+            if (hfJson && (hfJson.lyrics || (Array.isArray(hfJson.lines) && hfJson.lines.length > 0))) {
+              return hfJson;
+            }
+          }
+        } catch (_) {}
+      }
+      return null;
     },
 
     async fetchLyrics(forceRefresh = false) {
@@ -156,72 +802,69 @@
         return;
       }
 
+      const activeEngine = this.engine;
+      const reqId = ++this._activeRequestId;
       this.currentTrackPath = track.path;
+      const cacheKey = this.getCacheKey(track.path, activeEngine);
 
       // 1. In-memory Cache Check
-      if (!forceRefresh && this.cache.has(track.path)) {
-        this.renderLyrics(this.cache.get(track.path));
+      if (!forceRefresh && this.cache.has(cacheKey)) {
+        this.renderLyrics(this.cache.get(cacheKey));
         return;
       }
 
-      this.setLoading(true);
+      const geminiKey = activeEngine === 'gemini' ? this.getGeminiApiKey() : '';
+      if (activeEngine === 'gemini' && !geminiKey) {
+        this.setLoading(false);
+        this.renderEmpty(
+          'Gemini API Key Needed',
+          'Add your Gemini API key in Settings to use Gemini AI lyrics (or switch to Standard).',
+          true
+        );
+        return;
+      }
+
+      this.setLoading(
+        true,
+        activeEngine === 'gemini' ? 'Searching & translating via Gemini AI...' : 'Fetching lyrics...'
+      );
 
       try {
         // 2. Offline IndexedDB Cache Check
         if (!forceRefresh && window.Trove.utils?.getLyricsFromIDB) {
-          const idbLyrics = await window.Trove.utils.getLyricsFromIDB(track.path);
-          if (idbLyrics && idbLyrics.lyrics) {
-            this.cache.set(track.path, idbLyrics);
+          let idbLyrics = await window.Trove.utils.getLyricsFromIDB(cacheKey);
+          if (!idbLyrics && activeEngine === 'standard') {
+            idbLyrics = await window.Trove.utils.getLyricsFromIDB(track.path);
+          }
+          if (reqId !== this._activeRequestId) return;
+          if (idbLyrics && (idbLyrics.lyrics || (Array.isArray(idbLyrics.lines) && idbLyrics.lines.length > 0))) {
+            this.cache.set(cacheKey, idbLyrics);
             this.renderLyrics(idbLyrics);
             this.setLoading(false);
             return;
           }
         }
 
-        // Clean song name for search & filename
-        const cleanName = track.name
-          .replace(/\.[a-zA-Z0-9]+$/, '')
-          .replace(/\[[A-Za-z0-9_-]{11}\]/g, '')
-          .trim();
-
-        let trackTitle = cleanName;
-        let artistName = null;
-
-        if (cleanName.includes(' - ')) {
-          const parts = cleanName.split(' - ');
-          artistName = parts[0].trim();
-          trackTitle = parts.slice(1).join(' - ').trim();
-        }
-
-        const baseName = track.name
-          ? track.name.replace(/\.[a-zA-Z0-9]+$/, '').trim()
-          : track.path.split('/').pop().replace(/\.[a-zA-Z0-9]+$/, '').trim();
-        const safeLyricsFileName = `${baseName.replace(/[^\w\s\-\.\(\)]/gi, '_').trim()}.json`;
-
+        const meta = this.parseTrackMetadata(track);
         const state = window.Trove.state || {};
         const repo = state.repo || CONFIG.repo;
+        const hfFileName = activeEngine === 'gemini'
+          ? `${meta.safeStem}_ai.json`
+          : `${meta.safeStem}.json`;
 
-        // 3. Direct Hugging Face Dataset Check (check HF from UI directly)
+        // 3. Direct Hugging Face Cache Check
         if (!forceRefresh && repo && repo.id) {
-          try {
-            const hfRawUrl = `https://huggingface.co/datasets/${repo.id}/raw/${repo.branch || 'main'}/lyrics/${encodeURIComponent(safeLyricsFileName)}`;
-            const hfHeaders = state.token ? { 'Authorization': `Bearer ${state.token}` } : {};
-            const hfRes = await fetch(hfRawUrl, { headers: hfHeaders });
-            if (hfRes.ok) {
-              const hfJson = await hfRes.json();
-              if (hfJson && hfJson.lyrics) {
-                hfJson.source = hfJson.source ? `${hfJson.source} (HF)` : 'Hugging Face';
-                this.cache.set(track.path, hfJson);
-                if (window.Trove.utils?.saveLyricsToIDB) {
-                  await window.Trove.utils.saveLyricsToIDB(track.path, hfJson);
-                }
-                this.renderLyrics(hfJson);
-                this.setLoading(false);
-                return;
-              }
+          const hfJson = await this.fetchHFCachedLyrics(repo, state.token, hfFileName);
+          if (reqId !== this._activeRequestId) return;
+          if (hfJson) {
+            hfJson.source = hfJson.source ? `${hfJson.source} (HF)` : 'Hugging Face';
+            this.cache.set(cacheKey, hfJson);
+            if (window.Trove.utils?.saveLyricsToIDB) {
+              window.Trove.utils.saveLyricsToIDB(cacheKey, hfJson);
             }
-          } catch (hfErr) {
-            console.warn('Direct HF lyrics check note:', hfErr);
+            this.renderLyrics(hfJson);
+            this.setLoading(false);
+            return;
           }
         }
 
@@ -230,118 +873,48 @@
         if (window.Trove.recommendations && typeof window.Trove.recommendations.resolveVideoId === 'function') {
           videoId = await window.Trove.recommendations.resolveVideoId(track);
         }
+        if (reqId !== this._activeRequestId) return;
 
-        // 5. Cloudflare Worker API request
-        const workerUrl =
-          (CONFIG.getWorkerEndpoint ? CONFIG.getWorkerEndpoint('/lyrics') : null) ||
-          localStorage.getItem(storage.workerLyricsUrlKey) ||
-          localStorage.getItem(storage.workerBaseUrlKey) ||
-          '';
-        const workerToken = CONFIG.getWorkerToken ? CONFIG.getWorkerToken() : (localStorage.getItem(storage.workerTokenKey) || '').trim();
+        // 5. Execute Selected Engine
+        const lyricsData = activeEngine === 'gemini'
+          ? await this.fetchGeminiLyrics(track, meta, forceRefresh, videoId, geminiKey)
+          : await this.fetchStandardLyrics(track, meta, forceRefresh, videoId);
 
-        let lyricsData = null;
+        if (reqId !== this._activeRequestId) return;
 
-        if (workerUrl && workerToken) {
-          try {
-            const normalizedUrl = workerUrl.replace(/\/+$/, '');
-            const lyricsEndpoint = /\/lyrics$/i.test(normalizedUrl) ? normalizedUrl : `${normalizedUrl}/lyrics`;
-            const u = new URL(lyricsEndpoint);
-            if (videoId) {
-              u.searchParams.set('videoId', videoId);
-            }
-            if (trackTitle) u.searchParams.set('title', trackTitle);
-            if (artistName) u.searchParams.set('artist', artistName);
-            if (forceRefresh) u.searchParams.set('fresh', '1');
-
-            const headers = CONFIG.getWorkerAuthHeaders
-              ? CONFIG.getWorkerAuthHeaders({ 'Accept': 'application/json' })
-              : {
-                  'Accept': 'application/json',
-                  'Authorization': `Bearer ${workerToken}`,
-                  'X-API-Key': workerToken
-                };
-
-            const res = await fetch(u.toString(), {
-              headers,
-              cache: forceRefresh ? 'no-store' : 'default'
-            });
-            if (res.ok) {
-              this._authWarned = false;
-              const json = await res.json();
-              if (json && json.success && json.lyrics) {
-                lyricsData = json;
-              }
-            } else if ((res.status === 401 || res.status === 503) && !this._authWarned) {
-              this._authWarned = true;
-              console.warn(`Lyrics Worker auth failed (${res.status}); falling back to LRCLIB.`);
-              if (showToast) showToast('Worker Lyrics auth failed — check API Secret in Settings');
-            }
-          } catch (workerErr) {
-            console.warn('Lyrics Worker fetch note:', workerErr);
+        if (lyricsData && (lyricsData.lyrics || (Array.isArray(lyricsData.lines) && lyricsData.lines.length > 0))) {
+          if (!lyricsData.lyrics && Array.isArray(lyricsData.lines)) {
+            lyricsData.lyrics = lyricsData.lines.map(l => l.orig).join('\n');
           }
-        } else if (workerUrl && !workerToken && !this._authWarned) {
-          this._authWarned = true;
-          console.warn('Cloudflare Worker URL set without API Secret; skipping Worker for lyrics.');
-        }
-
-        // 6. Zero-config direct LRCLIB fallback if worker is unset or returned no lyrics
-        if (!lyricsData) {
-          try {
-            const query = [trackTitle, artistName].filter(Boolean).join(' ');
-            const lrclibUrl = `https://lrclib.net/api/search?q=${encodeURIComponent(query)}`;
-            const lRes = await fetch(lrclibUrl, {
-              headers: { 'User-Agent': 'Trove-Media-Vault/1.0 (https://github.com/mnswa/trove)' }
-            });
-
-            if (lRes.ok) {
-              const list = await lRes.json();
-              if (Array.isArray(list) && list.length > 0) {
-                const match = list.find((x) => x.plainLyrics || x.syncedLyrics) || list[0];
-                if (match && (match.plainLyrics || match.syncedLyrics)) {
-                  const plain =
-                    match.plainLyrics ||
-                    match.syncedLyrics.replace(/\[\d{2}:\d{2}(?:\.\d{1,3})?\]\s*/g, '').trim();
-                  lyricsData = {
-                    success: true,
-                    lyrics: plain,
-                    plainLyrics: plain,
-                    syncedLyrics: match.syncedLyrics || null,
-                    source: 'LRCLIB',
-                    trackName: match.trackName || trackTitle,
-                    artistName: match.artistName || artistName
-                  };
-                }
-              }
-            }
-          } catch (_) {}
-        }
-
-        if (lyricsData && lyricsData.lyrics) {
-          this.cache.set(track.path, lyricsData);
+          this.cache.set(cacheKey, lyricsData);
           if (window.Trove.utils?.saveLyricsToIDB) {
-            window.Trove.utils.saveLyricsToIDB(track.path, lyricsData);
+            window.Trove.utils.saveLyricsToIDB(cacheKey, lyricsData);
           }
 
-          // Asynchronously commit to Hugging Face dataset under lyrics/ folder
-          if (state.token && repo && repo.id) {
-            this.commitLyricsToHF(repo, state.token, safeLyricsFileName, lyricsData, cleanName);
+          if (state.token && repo && repo.id && repo.isBucket === false) {
+            this.commitLyricsToHF(repo, state.token, hfFileName, lyricsData, meta.cleanName);
           }
 
           this.renderLyrics(lyricsData);
         } else {
           this.renderEmpty(
             'Lyrics Not Found',
-            `Couldn't locate lyrics for "${cleanName}".`
+            `Couldn't locate lyrics for "${meta.cleanName}".`
           );
         }
       } catch (err) {
+        if (reqId !== this._activeRequestId) return;
         console.error('Lyrics error:', err);
         this.renderEmpty(
           'Failed to Load Lyrics',
-          'Network error or lyrics unavailable. Tap retry to try again.'
+          err?.message && activeEngine === 'gemini'
+            ? err.message
+            : 'Network error or lyrics unavailable. Tap retry to try again.'
         );
       } finally {
-        this.setLoading(false);
+        if (reqId === this._activeRequestId) {
+          this.setLoading(false);
+        }
       }
     },
 
@@ -369,30 +942,20 @@
         }
 
         const filePath = `lyrics/${fileName}`;
-
         const headerLine = JSON.stringify({
           key: 'header',
-          value: {
-            summary: `Save lyrics for "${trackTitle || fileName}"`,
-            description: ''
-          }
+          value: { summary: `Save lyrics for "${trackTitle || fileName}"`, description: '' }
         });
         const fileLine = JSON.stringify({
           key: 'file',
-          value: {
-            path: filePath,
-            content: encodedContent,
-            encoding: 'base64'
-          }
+          value: { path: filePath, content: encodedContent, encoding: 'base64' }
         });
         const ndjsonBody = `${headerLine}\n${fileLine}\n`;
 
         const branch = repo.branch || 'main';
         const candidateEndpoints = [
           `https://huggingface.co/api/datasets/${repoId}/commit/${encodeURIComponent(branch)}`,
-          `https://huggingface.co/api/datasets/${repoId}/commit/main`,
-          `https://huggingface.co/api/datasets/${repoId}/commit/master`,
-          `https://huggingface.co/api/models/${repoId}/commit/${encodeURIComponent(branch)}`
+          `https://huggingface.co/api/datasets/${repoId}/commit/main`
         ].filter((u, idx, arr) => arr.indexOf(u) === idx);
 
         for (const commitUrl of candidateEndpoints) {
@@ -405,11 +968,7 @@
               },
               body: ndjsonBody
             });
-
-            if (res.ok) {
-              console.log(`Lyrics for "${trackTitle}" stored in HF dataset (${filePath})`);
-              return;
-            }
+            if (res.ok) return;
           } catch (_) {}
         }
       } catch (err) {
@@ -417,10 +976,13 @@
       }
     },
 
-    setLoading(loading) {
+    setLoading(loading, labelText = 'Fetching lyrics...') {
       this.isLoading = loading;
       if (this.elements.lyricsLoading) {
         if (loading) {
+          if (this.elements.lyricsLoadingLabel) {
+            this.elements.lyricsLoadingLabel.innerText = labelText;
+          }
           this.elements.lyricsLoading.classList.remove('hidden');
           if (this.elements.lyricsContent) this.elements.lyricsContent.classList.add('hidden');
           if (this.elements.lyricsEmpty) this.elements.lyricsEmpty.classList.add('hidden');
@@ -448,27 +1010,148 @@
       }
     },
 
+    buildRenderableLines(data) {
+      if (Array.isArray(data.lines) && data.lines.length > 0) {
+        return normalizeStructuredLines(data.lines);
+      }
+      if (data.syncedLyrics) {
+        const parsed = parseLrcString(data.syncedLyrics);
+        if (parsed.length > 0) return parsed;
+      }
+      const plain = String(data.lyrics || data.plainLyrics || '');
+      if (!plain.trim()) return [];
+      return plain.split(/\r?\n/).map(line => ({
+        timeSec: null,
+        timeTag: null,
+        orig: line,
+        roman: null,
+        meaning: null
+      }));
+    },
+
     renderLyrics(data) {
       if (!this.elements.lyricsContent) return;
+
+      this.currentData = data;
+      this.activeLineIdx = -1;
+      this._lastManualScrollAt = 0;
 
       if (this.elements.lyricsEmpty) this.elements.lyricsEmpty.classList.add('hidden');
       if (this.elements.lyricsLoading) this.elements.lyricsLoading.classList.add('hidden');
 
       if (this.elements.lyricsSourceBadge) {
-        this.elements.lyricsSourceBadge.innerText = data.source ? `Source: ${data.source}` : 'Lyrics';
+        this.elements.lyricsSourceBadge.innerText = data.source || 'Lyrics';
       }
 
-      this.elements.lyricsContent.innerText = data.lyrics || data.plainLyrics || '';
+      const lines = this.buildRenderableLines(data);
+      const hasMultiLayer = lines.some(l => Boolean(l.roman || l.meaning));
+      const hasSynced = lines.some(l => l.timeSec !== null && Number.isFinite(l.timeSec));
+      this.hasSyncedLines = hasSynced;
+
+      if (this.elements.layerToggles) {
+        this.elements.layerToggles.classList.toggle('hidden', !hasMultiLayer);
+      }
+      this.updateLayerToggleUI();
+
+      // Structured multi-layer OR synced lyrics render
+      if (hasMultiLayer || hasSynced) {
+        this.elements.lyricsContent.classList.remove('whitespace-pre-line');
+        const html = lines.map((line, idx) => {
+          if (!line.orig) {
+            return '<div class="h-3"></div>';
+          }
+          const isTimed = line.timeSec !== null && Number.isFinite(line.timeSec);
+          const timedAttrs = isTimed
+            ? `data-time-sec="${line.timeSec}" title="Jump to ${esc(line.timeTag)}"`
+            : '';
+          const baseStateCls = hasSynced
+            ? 'opacity-55 hover:opacity-95'
+            : 'opacity-95';
+          const cursorCls = isTimed ? 'cursor-pointer' : '';
+
+          const romanHtml = (this.showRoman && line.roman)
+            ? `<div class="text-xs sm:text-[13px] font-medium text-stone-brown dark:text-[#c6ac8f] mt-0.5 leading-snug">${esc(line.roman)}</div>`
+            : '';
+          const meaningHtml = (this.showMeaning && line.meaning)
+            ? `<div class="text-[11px] sm:text-xs font-normal text-stone-brown/75 dark:text-[#8b95a5] mt-0.5 leading-snug italic">${esc(line.meaning)}</div>`
+            : '';
+
+          return `
+            <div class="lyric-line rounded-xl px-3 py-1.5 my-1 ${baseStateCls} ${cursorCls}" data-line-idx="${idx}" ${timedAttrs}>
+              <div class="text-sm sm:text-base font-semibold text-black dark:text-[#f3f4f6] leading-snug">${esc(line.orig)}</div>
+              ${romanHtml}
+              ${meaningHtml}
+            </div>
+          `;
+        }).join('');
+
+        this.elements.lyricsContent.innerHTML = `<div class="flex flex-col items-center">${html}</div>`;
+      } else {
+        this.elements.lyricsContent.classList.add('whitespace-pre-line');
+        this.elements.lyricsContent.innerText = data.lyrics || data.plainLyrics || '';
+      }
+
       this.elements.lyricsContent.classList.remove('hidden');
 
       if (this.elements.lyricsScrollBody) {
         this.elements.lyricsScrollBody.scrollTop = 0;
       }
+
+      if (hasSynced) {
+        const curTime = window.Trove.player?.getActiveElement?.()?.currentTime || 0;
+        if (curTime > 0) {
+          this.onTimeUpdate(curTime);
+        }
+      }
     },
 
-    renderEmpty(title, message) {
+    onTimeUpdate(currentTimeSec) {
+      if (this.activeTab !== 'lyrics' || !this.hasSyncedLines || !this.elements.lyricsContent) return;
+      if (!Number.isFinite(currentTimeSec)) return;
+
+      const lineEls = this.elements.lyricsContent.querySelectorAll('.lyric-line[data-time-sec]');
+      if (!lineEls || lineEls.length === 0) return;
+
+      let matchedIdx = -1;
+      for (let i = 0; i < lineEls.length; i++) {
+        const t = parseFloat(lineEls[i].dataset.timeSec);
+        if (Number.isFinite(t) && t <= currentTimeSec + 0.15) {
+          matchedIdx = i;
+        } else {
+          break;
+        }
+      }
+
+      if (matchedIdx === this.activeLineIdx) return;
+
+      const prevEl = this.activeLineIdx >= 0 ? lineEls[this.activeLineIdx] : null;
+      if (prevEl) {
+        prevEl.classList.remove('lyric-line-active', 'opacity-100', 'bg-almond-cream/35', 'dark:bg-[#202634]');
+        prevEl.classList.add('opacity-55');
+      }
+
+      this.activeLineIdx = matchedIdx;
+      const nextEl = matchedIdx >= 0 ? lineEls[matchedIdx] : null;
+      if (nextEl) {
+        nextEl.classList.remove('opacity-55');
+        nextEl.classList.add('lyric-line-active', 'opacity-100', 'bg-almond-cream/35', 'dark:bg-[#202634]');
+
+        if (Date.now() - this._lastManualScrollAt > 3500) {
+          try {
+            nextEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          } catch (_) {}
+        }
+      }
+    },
+
+    renderEmpty(title, message, showSettingsBtn = false) {
+      this.currentData = null;
+      this.hasSyncedLines = false;
+      this.activeLineIdx = -1;
+
       if (this.elements.lyricsContent) this.elements.lyricsContent.classList.add('hidden');
       if (this.elements.lyricsLoading) this.elements.lyricsLoading.classList.add('hidden');
+      if (this.elements.layerToggles) this.elements.layerToggles.classList.add('hidden');
 
       if (this.elements.lyricsEmpty) {
         this.elements.lyricsEmpty.classList.remove('hidden');
@@ -477,13 +1160,30 @@
         }
       }
 
+      if (this.elements.btnOpenSettings) {
+        this.elements.btnOpenSettings.classList.toggle('hidden', !showSettingsBtn);
+      }
+
       if (this.elements.lyricsSourceBadge) {
         this.elements.lyricsSourceBadge.innerText = 'Lyrics';
       }
     },
 
     copyLyrics() {
-      const text = this.elements.lyricsContent?.innerText || '';
+      let text = '';
+      if (this.currentData && Array.isArray(this.currentData.lines) && this.currentData.lines.length > 0) {
+        text = this.currentData.lines
+          .map((l) => {
+            const parts = [l.orig];
+            if (this.showRoman && l.roman) parts.push(l.roman);
+            if (this.showMeaning && l.meaning) parts.push(`(${l.meaning})`);
+            return parts.join('\n');
+          })
+          .join('\n\n');
+      } else {
+        text = this.elements.lyricsContent?.innerText || '';
+      }
+
       if (!text) {
         if (showToast) showToast('No lyrics available to copy');
         return;
@@ -499,7 +1199,5 @@
     }
   };
 
-  // Export
   window.Trove.lyrics = LyricsManager;
 })();
-

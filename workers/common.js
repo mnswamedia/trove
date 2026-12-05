@@ -7,7 +7,7 @@ export function corsHeaders() {
   return {
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-API-Key",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-API-Key, X-Gemini-Key",
     "Access-Control-Expose-Headers": "X-Trove-Cache",
     "Access-Control-Max-Age": "86400"
   };

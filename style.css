@@ -392,8 +392,16 @@ code, .font-mono {
 
 /* Smooth fade edges for scrollable lyrics directly on background */
 .lyrics-fade-mask {
-  mask-image: linear-gradient(to bottom, transparent 0%, black 12%, black 88%, transparent 100%);
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 12%, black 88%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, black 8%, black 90%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 8%, black 90%, transparent 100%);
+}
+
+/* Synced lyric line transitions */
+.lyric-line {
+  transition: opacity 0.22s ease, transform 0.22s ease, background-color 0.22s ease;
+}
+.lyric-line-active {
+  transform: scale(1.015);
 }
 
 

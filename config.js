@@ -3,7 +3,7 @@
  * All dynamic parameters, bucket/dataset paths, extensions, and storage keys are defined here.
  */
 window.APP_CONFIG = {
-  version: 'v85',
+  version: 'v86',
   repo: {
     id: 'mnswa/trove_dataset',
     owner: 'mnswa',
@@ -37,7 +37,11 @@ window.APP_CONFIG = {
     workerPlaylistsUrlKey: 'trove_worker_playlists_url',
     workerMetricsUrlKey: 'trove_worker_metrics_url',
     playlistsCacheKey: 'trove_playlists_cache',
-    workerTokenKey: 'trove_worker_token'
+    workerTokenKey: 'trove_worker_token',
+    geminiApiKey: 'trove_gemini_api_key',
+    lyricsEngineKey: 'trove_lyrics_engine',
+    lyricsShowRomanKey: 'trove_lyrics_show_roman',
+    lyricsShowMeaningKey: 'trove_lyrics_show_meaning'
   },
   getWorkerEndpoint(subpath = '') {
     const s = this.storage || {};

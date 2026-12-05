@@ -7,6 +7,51 @@ import { jsonResponse, getAuthorizedEdgeCache, putAuthorizedEdgeCache } from "..
 const YTM_BASE = "https://music.youtube.com/youtubei/v1";
 const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 const LRCLIB_BASE = "https://lrclib.net/api";
+const GEMINI_MODEL = "gemini-3.5-flash-lite";
+const GEMINI_API_URL = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
+
+const GEMINI_LOOP_SYSTEM_PROMPT = `You are a music lyrics research & translation agent running inside a multi-turn tool loop (max 4 iterations).
+Your goal is to find REAL, ACCURATE, COMPLETE lyrics (and synced mm:ss.xx timestamps if available) for the requested song, then return them formatted with Original script, Romanized English, and Line-by-Line English Meaning.
+
+On EVERY turn, output ONLY a JSON object using one of these actions:
+
+1) Run searches (1-3 queries per turn across "lrclib" and/or "web"):
+{
+  "action": "search",
+  "reason": "short note",
+  "queries": [
+    {"engine": "lrclib", "q": "song title artist"},
+    {"engine": "web", "q": "song title artist lyrics"}
+  ]
+}
+- Use "lrclib" to find synced LRC timestamps + clean lyrics.
+- Use "web" (DuckDuckGo) if lrclib lacks the song, lacks original script (e.g. Hindi/Marathi/Punjabi/Sindhi script), or lacks lyrics.
+
+2) Fetch clean text from 1-2 promising web URLs seen in search results:
+{
+  "action": "fetch",
+  "reason": "short note",
+  "urls": ["https://..."]
+}
+
+3) Return final result once you have verified real, complete lyrics (NEVER invent lyrics or timestamps!):
+{
+  "action": "done",
+  "found": true,
+  "title": "string",
+  "artist": "string",
+  "lang": "string",
+  "synced": true,
+  "source": "string (e.g. LRCLIB / site)",
+  "lines": [
+    ["00:09.40", "orig_script", "romanized_english", "english_meaning"]
+  ]
+}
+Field rules for "lines":
+- time: "mm:ss.xx" string ONLY from verified synced LRC/timestamps in tool results, else null.
+- orig_script: complete lyric line in original script (Devanagari/Gurmukhi/Shahmukhi/Sindhi/English).
+- romanized_english: phonetic transliteration in English alphabet (e.g. "मुझको" -> "Mujhko"). null if song is already English.
+- english_meaning: accurate, concise line-by-line English translation. null if song is already English.`;
 
 const USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -275,12 +320,362 @@ function extractVideoId(raw) {
   return null;
 }
 
+function decodeHtmlEntities(str) {
+  if (!str) return "";
+  return String(str)
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#0*39;|&apos;/gi, "'")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&#(\d+);/g, (_, dec) => {
+      const code = Number(dec);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : "";
+    })
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
+      const code = parseInt(hex, 16);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : "";
+    });
+}
+
+function stripHtml(rawHtml) {
+  if (!rawHtml) return "";
+  const noScripts = String(rawHtml)
+    .replace(/<(script|style|noscript|svg|header|footer|nav)\b[^>]*>[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<br\s*\/?>|<\/(p|div|li|h[1-6]|tr)>/gi, "\n")
+    .replace(/<[^>]+>/g, " ");
+  return decodeHtmlEntities(noScripts)
+    .split(/\r?\n/)
+    .map(ln => ln.replace(/[ \t]+/g, " ").trim())
+    .filter(Boolean)
+    .join("\n");
+}
+
+function isSafeHttpUrl(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || "").trim());
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.toLowerCase();
+    if (!host || host === "localhost" || host.endsWith(".local") || host === "::1" || host === "[::1]") return false;
+    if (/^(127\.|10\.|192\.168\.|169\.254\.|0\.)/.test(host)) return false;
+    if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(host)) return false;
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+async function searchLrclibForAgent(query) {
+  const cleanQ = String(query || "").trim();
+  if (!cleanQ) return [];
+  try {
+    const res = await fetch(`${LRCLIB_BASE}/search?q=${encodeURIComponent(cleanQ)}`, {
+      headers: { "User-Agent": "Trove-Media-Vault/1.0 (https://github.com/mnswa/trove)" }
+    });
+    if (!res.ok) return [{ error: `LRCLIB HTTP ${res.status}` }];
+    const data = await res.json();
+    if (!Array.isArray(data)) return [];
+    const out = [];
+    for (const item of data) {
+      if (!item || (!item.syncedLyrics && !item.plainLyrics)) continue;
+      out.push({
+        id: item.id,
+        trackName: item.trackName,
+        artistName: item.artistName,
+        albumName: item.albumName,
+        duration: item.duration,
+        syncedLyrics: item.syncedLyrics ? String(item.syncedLyrics).slice(0, 4500) : null,
+        plainLyrics: !item.syncedLyrics && item.plainLyrics ? String(item.plainLyrics).slice(0, 4500) : null
+      });
+      if (out.length >= 2) break;
+    }
+    return out;
+  } catch (err) {
+    return [{ error: err instanceof Error ? err.message : String(err) }];
+  }
+}
+
+async function searchDuckDuckGoLite(query) {
+  const cleanQ = String(query || "").trim();
+  if (!cleanQ) return [];
+  try {
+    const res = await fetch(`https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(cleanQ)}`, {
+      headers: {
+        "User-Agent": USER_AGENT,
+        "Accept": "text/html,application/xhtml+xml"
+      }
+    });
+    if (!res.ok) return [{ error: `Search HTTP ${res.status}` }];
+    const body = await res.text();
+    const linkMatches = [...body.matchAll(/<a[^>]+class=['"]result-link['"][^>]+href=['"]([^'"]+)['"][^>]*>([\s\S]*?)<\/a>/gi)];
+    const snipMatches = [...body.matchAll(/<td[^>]+class=['"]result-snippet['"][^>]*>([\s\S]*?)<\/td>/gi)];
+
+    const results = [];
+    for (let i = 0; i < Math.min(6, linkMatches.length); i++) {
+      let href = linkMatches[i][1] || "";
+      if (href.includes("uddg=")) {
+        const m = href.match(/uddg=([^&]+)/);
+        if (m && m[1]) {
+          try { href = decodeURIComponent(m[1]); } catch (_) {}
+        }
+      }
+      const resultTitle = stripHtml(linkMatches[i][2] || "").replace(/\n/g, " ").trim();
+      const snippet = i < snipMatches.length
+        ? stripHtml(snipMatches[i][1] || "").replace(/\n/g, " ").trim().slice(0, 300)
+        : "";
+      results.push({ title: resultTitle, url: href, snippet });
+    }
+    if (results.length === 0) {
+      return [{ text: stripHtml(body).slice(0, 2000) }];
+    }
+    return results;
+  } catch (err) {
+    return [{ error: err instanceof Error ? err.message : String(err) }];
+  }
+}
+
+async function fetchCleanPageText(targetUrl) {
+  if (!isSafeHttpUrl(targetUrl)) {
+    return { url: targetUrl, error: "Blocked or invalid URL." };
+  }
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 10_000);
+  try {
+    const res = await fetch(targetUrl, {
+      headers: { "User-Agent": USER_AGENT, "Accept": "text/html,text/plain" },
+      signal: controller.signal
+    });
+    clearTimeout(timeout);
+    if (!res.ok) return { url: targetUrl, error: `HTTP ${res.status}` };
+    const raw = await res.text();
+    return { url: targetUrl, text: stripHtml(raw).slice(0, 6500) };
+  } catch (err) {
+    clearTimeout(timeout);
+    return { url: targetUrl, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+function parseTimeTagToSec(rawTime) {
+  if (rawTime === null || rawTime === undefined || rawTime === "") return null;
+  if (typeof rawTime === "number" && Number.isFinite(rawTime) && rawTime >= 0) {
+    return rawTime;
+  }
+  const cleaned = String(rawTime).replace(/[\[\]\s]/g, "").trim();
+  const m = cleaned.match(/^(?:(\d+):)?(\d{1,2}):(\d{1,2}(?:\.\d+)?)$/);
+  if (m) {
+    const hrs = m[1] ? parseInt(m[1], 10) : 0;
+    const mins = parseInt(m[2], 10);
+    const secs = parseFloat(m[3]);
+    return hrs * 3600 + mins * 60 + secs;
+  }
+  const mSimple = cleaned.match(/^(\d{1,3}):(\d{1,2}(?:\.\d+)?)$/);
+  if (mSimple) {
+    return parseInt(mSimple[1], 10) * 60 + parseFloat(mSimple[2]);
+  }
+  return null;
+}
+
+function formatTimeSecToTag(sec) {
+  if (sec === null || sec === undefined || !Number.isFinite(sec) || sec < 0) return null;
+  const mins = Math.floor(sec / 60);
+  const rem = (sec - mins * 60).toFixed(2).padStart(5, "0");
+  return `${String(mins).padStart(2, "0")}:${rem}`;
+}
+
+function normalizeAiLines(rawLines) {
+  if (!Array.isArray(rawLines)) return { lines: [], syncedLyrics: null, plainLyrics: "", hasSynced: false };
+  const lines = [];
+  const lrcLines = [];
+  const plainList = [];
+  let hasSynced = false;
+
+  for (const row of rawLines) {
+    let rawTime = null;
+    let orig = "";
+    let roman = null;
+    let meaning = null;
+
+    if (Array.isArray(row)) {
+      rawTime = row[0] ?? null;
+      orig = String(row[1] ?? "").trim();
+      roman = row[2] ? String(row[2]).trim() : null;
+      meaning = row[3] ? String(row[3]).trim() : null;
+    } else if (row && typeof row === "object") {
+      rawTime = row.time ?? row.timeTag ?? null;
+      orig = String(row.orig ?? row.original ?? row.text ?? "").trim();
+      roman = (row.roman ?? row.romanized) ? String(row.roman ?? row.romanized).trim() : null;
+      meaning = (row.meaning ?? row.translation) ? String(row.meaning ?? row.translation).trim() : null;
+    }
+
+    if (!orig) continue;
+    const timeSec = parseTimeTagToSec(rawTime);
+    const timeTag = timeSec !== null ? formatTimeSecToTag(timeSec) : null;
+    if (timeSec !== null) hasSynced = true;
+
+    lines.push({ timeSec, timeTag, orig, roman, meaning });
+    plainList.push(orig);
+    if (timeTag) {
+      lrcLines.push(`[${timeTag}] ${orig}`);
+    }
+  }
+
+  return {
+    lines,
+    syncedLyrics: hasSynced && lrcLines.length > 0 ? lrcLines.join("\n") : null,
+    plainLyrics: plainList.join("\n"),
+    hasSynced
+  };
+}
+
+async function callGeminiStep(geminiKey, contents, retries = 2) {
+  const payload = {
+    systemInstruction: { parts: [{ text: GEMINI_LOOP_SYSTEM_PROMPT }] },
+    contents,
+    generationConfig: {
+      temperature: 0,
+      maxOutputTokens: 8192,
+      responseMimeType: "application/json",
+      thinkingConfig: { thinkingLevel: "minimal" }
+    }
+  };
+
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const res = await fetch(GEMINI_API_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-goog-api-key": geminiKey
+      },
+      body: JSON.stringify(payload)
+    });
+
+    if (res.ok) {
+      return await res.json();
+    }
+
+    const errText = await res.text().catch(() => "");
+    if ((res.status === 429 || res.status === 500 || res.status === 503) && attempt < retries) {
+      await new Promise(r => setTimeout(r, 1500 * (attempt + 1)));
+      continue;
+    }
+    throw new Error(`Gemini API HTTP ${res.status}: ${errText.slice(0, 240)}`);
+  }
+  throw new Error("Gemini API exhausted retries");
+}
+
+async function runGeminiLyricsLoop({ title, artist, duration, geminiKey, videoId }) {
+  const maxIters = 4;
+  const promptParts = [`Find complete accurate lyrics + timestamps (if any) and produce Original, Romanized, and English Meaning for: "${title || ""}"`];
+  if (artist) promptParts[0] += ` by "${artist}"`;
+  if (duration && Number(duration) > 0) promptParts.push(`Track duration: ~${Math.round(Number(duration))}s`);
+
+  const contents = [{ role: "user", parts: [{ text: promptParts.join("\n") }] }];
+  let totalTokens = 0;
+
+  for (let step = 1; step <= maxIters + 1; step++) {
+    const body = await callGeminiStep(geminiKey, contents);
+    totalTokens += body?.usageMetadata?.totalTokenCount || 0;
+
+    const cand = body?.candidates?.[0] || {};
+    const parts = cand?.content?.parts || [];
+    const rawText = parts.filter(p => !p.thought).map(p => p.text || "").join("").trim();
+    if (!rawText) {
+      throw new Error("Gemini returned an empty response.");
+    }
+
+    contents.push({ role: "model", parts: [{ text: rawText }] });
+
+    let cmd;
+    try {
+      const cleaned = rawText.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
+      cmd = JSON.parse(cleaned);
+    } catch (_) {
+      throw new Error("Gemini returned invalid JSON.");
+    }
+
+    const action = cmd.action;
+    if (action === "done") {
+      const norm = normalizeAiLines(cmd.lines);
+      if (!cmd.found || norm.lines.length === 0) {
+        return {
+          success: false,
+          engine: "gemini",
+          videoId: videoId || null,
+          error: "Gemini AI could not locate verified lyrics for this track.",
+          totalTokens
+        };
+      }
+      return {
+        success: true,
+        engine: "gemini",
+        videoId: videoId || null,
+        lang: cmd.lang || null,
+        synced: norm.hasSynced,
+        source: cmd.source ? `Gemini AI (${cmd.source})` : "Gemini AI",
+        trackName: cmd.title || title || null,
+        artistName: cmd.artist || artist || null,
+        lines: norm.lines,
+        syncedLyrics: norm.syncedLyrics,
+        plainLyrics: norm.plainLyrics,
+        lyrics: norm.plainLyrics,
+        totalTokens
+      };
+    }
+
+    if (step >= maxIters) {
+      contents.push({
+        role: "user",
+        parts: [{ text: "Iteration limit reached. Return action='done' now using the best verified lyrics gathered so far." }]
+      });
+      continue;
+    }
+
+    let toolResults = {};
+    if (action === "search" && Array.isArray(cmd.queries)) {
+      const searchTasks = cmd.queries.slice(0, 3).map(async (qObj) => {
+        const eng = qObj?.engine === "web" ? "web" : "lrclib";
+        const qStr = String(qObj?.q || "").trim();
+        const results = eng === "lrclib"
+          ? await searchLrclibForAgent(qStr)
+          : await searchDuckDuckGoLite(qStr);
+        return { engine: eng, q: qStr, results };
+      });
+      toolResults = { search_results: await Promise.all(searchTasks) };
+    } else if (action === "fetch" && Array.isArray(cmd.urls)) {
+      const fetchTasks = cmd.urls.slice(0, 2).map(u => fetchCleanPageText(u));
+      toolResults = { fetched_pages: await Promise.all(fetchTasks) };
+    } else {
+      throw new Error(`Unsupported agent action '${action}'`);
+    }
+
+    contents.push({
+      role: "user",
+      parts: [{ text: "Tool results:\n" + JSON.stringify(toolResults) }]
+    });
+  }
+
+  return {
+    success: false,
+    engine: "gemini",
+    videoId: videoId || null,
+    error: "Gemini search loop exceeded maximum iterations.",
+    totalTokens
+  };
+}
+
 export async function handleLyrics(request, env, url, ctx = null) {
   let videoId = null;
   let title = null;
   let artist = null;
   let duration = null;
+  let engine = (url.searchParams.get("engine") || url.searchParams.get("mode") || "standard").toLowerCase();
+  let bodyGeminiKey = "";
   const isFresh = url.searchParams.get("nocache") === "1" || url.searchParams.get("fresh") === "1";
+
+  if (url.pathname === "/lyrics/ai") {
+    engine = "gemini";
+  }
 
   if (request.method === "POST") {
     try {
@@ -289,11 +684,17 @@ export async function handleLyrics(request, env, url, ctx = null) {
       title = body.title || body.trackName || body.name || null;
       artist = body.artist || body.artistName || null;
       duration = body.duration || null;
+      if (body.engine || body.mode) {
+        engine = String(body.engine || body.mode).toLowerCase();
+      }
+      if (body.geminiKey) {
+        bodyGeminiKey = String(body.geminiKey).trim();
+      }
     } catch (_) {
       return jsonResponse({ success: false, error: "Invalid JSON body in POST request." }, 400);
     }
   } else if (request.method === "GET") {
-    if (url.pathname.startsWith("/lyrics/")) {
+    if (url.pathname.startsWith("/lyrics/") && url.pathname !== "/lyrics/ai") {
       videoId = extractVideoId(url.pathname.slice("/lyrics/".length));
     }
 
@@ -326,6 +727,43 @@ export async function handleLyrics(request, env, url, ctx = null) {
       },
       400
     );
+  }
+
+  const isGeminiMode = engine === "gemini" || engine === "ai";
+  const geminiKey = (request.headers.get("X-Gemini-Key") || bodyGeminiKey || env?.GEMINI_API_KEY || "").trim();
+
+  if (isGeminiMode) {
+    if (!geminiKey) {
+      return jsonResponse({
+        success: false,
+        engine: "gemini",
+        error: "Missing Gemini API key. Enter your Gemini API key in Trove Settings."
+      }, 400, "no-store");
+    }
+
+    const aiCachePath =
+      `/lyrics?engine=gemini` +
+      `&title=${encodeURIComponent(String(title || "").trim().toLowerCase())}` +
+      `&artist=${encodeURIComponent(String(artist || "").trim().toLowerCase())}`;
+
+    if (!isFresh) {
+      const cachedAi = await getAuthorizedEdgeCache(aiCachePath, env, url.origin);
+      if (cachedAi && cachedAi.success) {
+        return jsonResponse(cachedAi, 200, "no-store", { "X-Trove-Cache": "HIT" });
+      }
+    }
+
+    try {
+      const aiResult = await runGeminiLyricsLoop({ title, artist, duration, geminiKey, videoId });
+      if (aiResult.success) {
+        putAuthorizedEdgeCache(aiCachePath, aiResult, 86400, ctx, env, url.origin);
+        return jsonResponse(aiResult, 200, "no-store", { "X-Trove-Cache": isFresh ? "BYPASS" : "MISS" });
+      }
+      return jsonResponse(aiResult, 404, "no-store");
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      return jsonResponse({ success: false, engine: "gemini", error: message }, 502, "no-store");
+    }
   }
 
   const edgeCachePath =
