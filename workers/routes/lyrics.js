@@ -3,6 +3,7 @@
  */
 
 import { jsonResponse, getAuthorizedEdgeCache, putAuthorizedEdgeCache } from "../common.js";
+import { ensureSchema } from "../db.js";
 
 const YTM_BASE = "https://music.youtube.com/youtubei/v1";
 const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
@@ -664,16 +665,135 @@ async function runGeminiLyricsLoop({ title, artist, duration, geminiKey, videoId
   };
 }
 
+function normalizeCacheEngine(rawEngine) {
+  const e = String(rawEngine || "standard").toLowerCase();
+  return (e === "gemini" || e === "ai" || e === "auto") ? "gemini" : "standard";
+}
+
+function normalizeOffsetSec(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(-120, Math.min(120, Math.round(n * 10) / 10));
+}
+
+async function handleLyricsCache(request, env, url) {
+  if (!env || !env.DB) {
+    return jsonResponse({ success: false, d1Configured: false, error: "D1 database binding 'DB' is missing." }, 503, "no-store");
+  }
+
+  try {
+    await ensureSchema(env.DB);
+  } catch (err) {
+    return jsonResponse({ success: false, error: "Database schema error: " + err.message }, 500, "no-store");
+  }
+
+  if (request.method === "GET") {
+    const trackPath = (url.searchParams.get("path") || "").trim();
+    const engine = normalizeCacheEngine(url.searchParams.get("engine"));
+    if (!trackPath) {
+      return jsonResponse({ success: false, error: "Missing 'path' query parameter." }, 400, "no-store");
+    }
+
+    const cacheKey = `${trackPath}::${engine}`;
+    const row = await env.DB.prepare(
+      "SELECT data_json, sync_offset_sec, updated_at FROM lyrics_cache WHERE cache_key = ?"
+    ).bind(cacheKey).first();
+
+    if (!row) {
+      return jsonResponse({ success: false, notFound: true }, 404, "no-store");
+    }
+
+    try {
+      const data = JSON.parse(row.data_json || "{}");
+      const syncOffsetSec = normalizeOffsetSec(
+        typeof data.syncOffsetSec === "number" ? data.syncOffsetSec : row.sync_offset_sec
+      );
+      data.syncOffsetSec = syncOffsetSec;
+      data.updatedAt = row.updated_at;
+      return jsonResponse({ success: true, data, syncOffsetSec, updatedAt: row.updated_at }, 200, "no-store");
+    } catch (_) {
+      return jsonResponse({ success: false, error: "Corrupted cached lyrics payload." }, 500, "no-store");
+    }
+  }
+
+  if (request.method === "PUT" || request.method === "POST") {
+    let body;
+    try {
+      body = await request.json();
+    } catch (_) {
+      return jsonResponse({ success: false, error: "Invalid JSON body." }, 400, "no-store");
+    }
+
+    const trackPath = String(body.path || "").trim();
+    const engine = normalizeCacheEngine(body.engine || body.data?.engine);
+    if (!trackPath) {
+      return jsonResponse({ success: false, error: "Missing 'path' in request body." }, 400, "no-store");
+    }
+
+    const cacheKey = `${trackPath}::${engine}`;
+    const updatedAt = Date.now();
+    const hasExplicitOffset = typeof body.syncOffsetSec === "number" && Number.isFinite(body.syncOffsetSec);
+
+    let dataObj = (body.data && typeof body.data === "object") ? { ...body.data } : null;
+    if (!dataObj) {
+      const existing = await env.DB.prepare(
+        "SELECT data_json, sync_offset_sec FROM lyrics_cache WHERE cache_key = ?"
+      ).bind(cacheKey).first();
+
+      if (!existing) {
+        return jsonResponse({ success: false, error: "Existing cached lyrics not found for offset update." }, 404, "no-store");
+      }
+      dataObj = JSON.parse(existing.data_json || "{}");
+    } else if (!hasExplicitOffset && typeof dataObj.syncOffsetSec !== "number") {
+      // Preserve any previously saved cross-device offset if caller uploaded lyrics without an offset
+      const existing = await env.DB.prepare(
+        "SELECT sync_offset_sec FROM lyrics_cache WHERE cache_key = ?"
+      ).bind(cacheKey).first();
+      if (existing && typeof existing.sync_offset_sec === "number") {
+        dataObj.syncOffsetSec = existing.sync_offset_sec;
+      }
+    }
+
+    const syncOffsetSec = normalizeOffsetSec(
+      hasExplicitOffset ? body.syncOffsetSec : dataObj.syncOffsetSec
+    );
+    dataObj.syncOffsetSec = syncOffsetSec;
+    dataObj.engine = engine;
+    dataObj.updatedAt = updatedAt;
+
+    await env.DB.prepare(`
+      INSERT INTO lyrics_cache (cache_key, track_path, engine, data_json, sync_offset_sec, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(cache_key) DO UPDATE SET
+        track_path = excluded.track_path,
+        engine = excluded.engine,
+        data_json = excluded.data_json,
+        sync_offset_sec = excluded.sync_offset_sec,
+        updated_at = excluded.updated_at
+    `).bind(cacheKey, trackPath, engine, JSON.stringify(dataObj), syncOffsetSec, updatedAt).run();
+
+    return jsonResponse({ success: true, cacheKey, syncOffsetSec, updatedAt }, 200, "no-store");
+  }
+
+  return jsonResponse({ success: false, error: "Method not allowed. Use GET, PUT, or POST." }, 405, "no-store");
+}
+
 export async function handleLyrics(request, env, url, ctx = null) {
+  const pathname = url.pathname.replace(/\/+$/, "") || "/";
+  if (pathname === "/lyrics/cache") {
+    return handleLyricsCache(request, env, url);
+  }
+
   let videoId = null;
   let title = null;
   let artist = null;
   let duration = null;
+  let trackPath = (url.searchParams.get("path") || "").trim();
   let engine = (url.searchParams.get("engine") || url.searchParams.get("mode") || "standard").toLowerCase();
   let bodyGeminiKey = "";
-  const isFresh = url.searchParams.get("nocache") === "1" || url.searchParams.get("fresh") === "1";
+  let isFresh = url.searchParams.get("nocache") === "1" || url.searchParams.get("fresh") === "1";
 
-  if (url.pathname === "/lyrics/ai") {
+  if (pathname === "/lyrics/ai") {
     engine = "gemini";
   }
 
@@ -684,6 +804,10 @@ export async function handleLyrics(request, env, url, ctx = null) {
       title = body.title || body.trackName || body.name || null;
       artist = body.artist || body.artistName || null;
       duration = body.duration || null;
+      if (body.path) trackPath = String(body.path).trim();
+      if (body.fresh === true || body.fresh === 1 || body.nocache === true) {
+        isFresh = true;
+      }
       if (body.engine || body.mode) {
         engine = String(body.engine || body.mode).toLowerCase();
       }
@@ -747,6 +871,24 @@ export async function handleLyrics(request, env, url, ctx = null) {
       `&artist=${encodeURIComponent(String(artist || "").trim().toLowerCase())}`;
 
     if (!isFresh) {
+      if (trackPath && env && env.DB) {
+        try {
+          await ensureSchema(env.DB);
+          const d1Row = await env.DB.prepare(
+            "SELECT data_json, sync_offset_sec, updated_at FROM lyrics_cache WHERE cache_key = ?"
+          ).bind(`${trackPath}::gemini`).first();
+          if (d1Row && d1Row.data_json) {
+            const d1Data = JSON.parse(d1Row.data_json);
+            if (d1Data && d1Data.success) {
+              d1Data.syncOffsetSec = normalizeOffsetSec(
+                typeof d1Data.syncOffsetSec === "number" ? d1Data.syncOffsetSec : d1Row.sync_offset_sec
+              );
+              d1Data.updatedAt = d1Row.updated_at;
+              return jsonResponse(d1Data, 200, "no-store", { "X-Trove-Cache": "D1-HIT" });
+            }
+          }
+        } catch (_) {}
+      }
       const cachedAi = await getAuthorizedEdgeCache(aiCachePath, env, url.origin);
       if (cachedAi && cachedAi.success) {
         return jsonResponse(cachedAi, 200, "no-store", { "X-Trove-Cache": "HIT" });
@@ -756,6 +898,32 @@ export async function handleLyrics(request, env, url, ctx = null) {
     try {
       const aiResult = await runGeminiLyricsLoop({ title, artist, duration, geminiKey, videoId });
       if (aiResult.success) {
+        if (trackPath && env && env.DB) {
+          const persistToD1 = (async () => {
+            await ensureSchema(env.DB);
+            const cacheKey = `${trackPath}::gemini`;
+            const existing = await env.DB.prepare(
+              "SELECT sync_offset_sec FROM lyrics_cache WHERE cache_key = ?"
+            ).bind(cacheKey).first();
+            const syncOffsetSec = existing ? normalizeOffsetSec(existing.sync_offset_sec) : 0;
+            const updatedAt = Date.now();
+            aiResult.syncOffsetSec = syncOffsetSec;
+            aiResult.updatedAt = updatedAt;
+            await env.DB.prepare(`
+              INSERT INTO lyrics_cache (cache_key, track_path, engine, data_json, sync_offset_sec, updated_at)
+              VALUES (?, ?, 'gemini', ?, ?, ?)
+              ON CONFLICT(cache_key) DO UPDATE SET
+                data_json = excluded.data_json,
+                sync_offset_sec = excluded.sync_offset_sec,
+                updated_at = excluded.updated_at
+            `).bind(cacheKey, trackPath, JSON.stringify(aiResult), syncOffsetSec, updatedAt).run();
+          })().catch(() => {});
+          if (ctx && typeof ctx.waitUntil === "function") {
+            ctx.waitUntil(persistToD1);
+          } else {
+            await persistToD1;
+          }
+        }
         putAuthorizedEdgeCache(aiCachePath, aiResult, 86400, ctx, env, url.origin);
         return jsonResponse(aiResult, 200, "no-store", { "X-Trove-Cache": isFresh ? "BYPASS" : "MISS" });
       }

@@ -84,6 +84,18 @@ export async function ensureSchema(db) {
       )
     `),
 
+    // Cross-device Synced Lyrics & Sync Offset Cache
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS lyrics_cache (
+        cache_key TEXT PRIMARY KEY,
+        track_path TEXT NOT NULL,
+        engine TEXT NOT NULL DEFAULT 'standard',
+        data_json TEXT NOT NULL,
+        sync_offset_sec REAL NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL
+      )
+    `),
+
     // Indexes for high-speed queries
     db.prepare(`CREATE INDEX IF NOT EXISTS idx_playlists_updated ON playlists(updated_at DESC)`),
     db.prepare(`CREATE INDEX IF NOT EXISTS idx_track_metrics_play_count ON track_metrics(play_count DESC)`),
@@ -91,7 +103,8 @@ export async function ensureSchema(db) {
     db.prepare(`CREATE INDEX IF NOT EXISTS idx_play_history_played_at ON play_history(played_at DESC)`),
     db.prepare(`CREATE INDEX IF NOT EXISTS idx_ingest_runs_created ON ingest_runs(created_at DESC)`),
     db.prepare(`CREATE INDEX IF NOT EXISTS idx_ingest_items_run ON ingest_items(run_id, track_index ASC)`),
-    db.prepare(`CREATE INDEX IF NOT EXISTS idx_ingest_items_status ON ingest_items(status)`)
+    db.prepare(`CREATE INDEX IF NOT EXISTS idx_ingest_items_status ON ingest_items(status)`),
+    db.prepare(`CREATE INDEX IF NOT EXISTS idx_lyrics_cache_track ON lyrics_cache(track_path, engine)`)
   ]);
 
   schemaInitialized = true;

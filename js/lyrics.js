@@ -165,6 +165,8 @@ Field rules for "lines":
     _activeRequestId: 0,
     _lastManualScrollAt: 0,
     _syncRafId: null,
+    _d1SaveTimers: new Map(),
+    _d1SyncedKeys: new Set(),
     cache: new Map(), // `${trackPath}::${engine}` -> lyricsData
     isLoading: false,
     elements: {},
@@ -347,13 +349,16 @@ Field rules for "lines":
       if (!Number.isFinite(parsed)) return;
 
       const clamped = Math.max(-120, Math.min(120, Math.round(parsed * 10) / 10));
+      const activeEngine = this.currentData.engine || this.engine;
       this.currentData.syncOffsetSec = clamped;
+      this.currentData.updatedAt = Date.now();
 
-      const cacheKey = this.getCacheKey(this.currentTrackPath, this.currentData.engine || this.engine);
+      const cacheKey = this.getCacheKey(this.currentTrackPath, activeEngine);
       this.cache.set(cacheKey, this.currentData);
       if (window.Trove.utils?.saveLyricsToIDB) {
         window.Trove.utils.saveLyricsToIDB(cacheKey, this.currentData);
       }
+      this.scheduleD1LyricsSave(this.currentTrackPath, activeEngine, this.currentData);
 
       this.updateSyncOffsetUI();
       this._lastManualScrollAt = 0;
@@ -929,6 +934,7 @@ Field rules for "lines":
             cache: 'no-store',
             body: JSON.stringify({
               engine: 'gemini',
+              path: track.path,
               videoId: videoId || null,
               title: trackTitle,
               artist: artistName,
@@ -984,6 +990,184 @@ Field rules for "lines":
       return null;
     },
 
+    getLyricsCacheWorkerConfig() {
+      let cacheEndpoint = CONFIG.getWorkerEndpoint ? CONFIG.getWorkerEndpoint('/lyrics/cache') : null;
+      if (!cacheEndpoint) {
+        const rawUrl = (
+          localStorage.getItem(storage.workerBaseUrlKey) ||
+          localStorage.getItem(storage.workerLyricsUrlKey) ||
+          ''
+        ).trim().replace(/\/+$/, '');
+        if (rawUrl) {
+          cacheEndpoint = /\/lyrics$/i.test(rawUrl)
+            ? `${rawUrl}/cache`
+            : `${rawUrl.replace(/\/lyrics\/cache$/i, '')}/lyrics/cache`;
+        }
+      }
+      const workerToken = CONFIG.getWorkerToken
+        ? CONFIG.getWorkerToken()
+        : (localStorage.getItem(storage.workerTokenKey) || '').trim();
+      if (!cacheEndpoint || !workerToken) return null;
+
+      const headers = CONFIG.getWorkerAuthHeaders
+        ? CONFIG.getWorkerAuthHeaders({
+            'Accept': 'application/json',
+            'Content-Type': 'application/json'
+          })
+        : {
+            'Accept': 'application/json',
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${workerToken}`,
+            'X-API-Key': workerToken
+          };
+
+      return { cacheEndpoint, headers };
+    },
+
+    async fetchLyricsFromD1(trackPath, engine) {
+      const cfg = this.getLyricsCacheWorkerConfig();
+      if (!cfg || !trackPath) return null;
+
+      try {
+        const url = `${cfg.cacheEndpoint}?path=${encodeURIComponent(trackPath)}&engine=${encodeURIComponent(engine || 'standard')}`;
+        const res = await fetch(url, {
+          method: 'GET',
+          headers: cfg.headers,
+          cache: 'no-store'
+        });
+        if (res.status === 404) {
+          return { found: false, notFound: true, data: null };
+        }
+        if (!res.ok) return null;
+
+        const json = await res.json();
+        if (json && json.success && json.data) {
+          if (typeof json.syncOffsetSec === 'number') {
+            json.data.syncOffsetSec = json.syncOffsetSec;
+          }
+          if (typeof json.updatedAt === 'number') {
+            json.data.updatedAt = json.updatedAt;
+          }
+          return { found: true, notFound: false, data: json.data };
+        }
+      } catch (_) {}
+      return null;
+    },
+
+    async saveLyricsToD1(trackPath, engine, lyricsData) {
+      const cfg = this.getLyricsCacheWorkerConfig();
+      if (!cfg || !trackPath || !lyricsData) return null;
+
+      const normalizedEngine = engine || lyricsData.engine || 'standard';
+      const cacheKey = this.getCacheKey(trackPath, normalizedEngine);
+      const syncOffsetSec = typeof lyricsData.syncOffsetSec === 'number' ? lyricsData.syncOffsetSec : 0;
+
+      try {
+        const res = await fetch(cfg.cacheEndpoint, {
+          method: 'PUT',
+          headers: cfg.headers,
+          cache: 'no-store',
+          body: JSON.stringify({
+            path: trackPath,
+            engine: normalizedEngine,
+            syncOffsetSec,
+            data: lyricsData
+          })
+        });
+        if (!res.ok) return null;
+        const json = await res.json();
+        if (json && json.success) {
+          this._d1SyncedKeys.add(cacheKey);
+          if (typeof json.updatedAt === 'number' && lyricsData.syncOffsetSec === syncOffsetSec) {
+            lyricsData.updatedAt = Math.max(lyricsData.updatedAt || 0, json.updatedAt);
+            if (window.Trove.utils?.saveLyricsToIDB) {
+              window.Trove.utils.saveLyricsToIDB(cacheKey, lyricsData);
+            }
+          }
+          return json;
+        }
+      } catch (_) {}
+      return null;
+    },
+
+    scheduleD1LyricsSave(trackPath, engine, lyricsData) {
+      if (!trackPath || !lyricsData) return;
+      const cacheKey = this.getCacheKey(trackPath, engine || lyricsData.engine || 'standard');
+      const existingTimer = this._d1SaveTimers.get(cacheKey);
+      if (existingTimer) {
+        clearTimeout(existingTimer);
+      }
+      const timer = setTimeout(() => {
+        this._d1SaveTimers.delete(cacheKey);
+        this.saveLyricsToD1(trackPath, engine, lyricsData);
+      }, 450);
+      this._d1SaveTimers.set(cacheKey, timer);
+    },
+
+    async syncLyricsFromD1Background(track, engine, cacheKey, localData) {
+      if (!track || !track.path) return;
+      try {
+        const res = await this.fetchLyricsFromD1(track.path, engine);
+        if (!res) return;
+
+        if (res.notFound) {
+          if (localData && !this._d1SyncedKeys.has(cacheKey)) {
+            this.saveLyricsToD1(track.path, engine, localData);
+          }
+          return;
+        }
+
+        const remoteData = res.data;
+        if (!remoteData) return;
+        this._d1SyncedKeys.add(cacheKey);
+
+        const localUpdatedAt = typeof localData?.updatedAt === 'number' ? localData.updatedAt : -1;
+        const remoteUpdatedAt = typeof remoteData.updatedAt === 'number' ? remoteData.updatedAt : 0;
+        const remoteOffset = typeof remoteData.syncOffsetSec === 'number' ? remoteData.syncOffsetSec : 0;
+        const localOffset = typeof localData?.syncOffsetSec === 'number' ? localData.syncOffsetSec : undefined;
+
+        const isRemoteNewer = remoteUpdatedAt > localUpdatedAt;
+        const hasMissingLocalOffset = localOffset === undefined && remoteOffset !== 0;
+        if (!isRemoteNewer && !hasMissingLocalOffset) return;
+
+        // Avoid overwriting an actively tuned offset waiting for debounce flush
+        if (this._d1SaveTimers.has(cacheKey)) return;
+
+        const merged = {
+          ...(remoteData.lyrics || (Array.isArray(remoteData.lines) && remoteData.lines.length > 0)
+            ? remoteData
+            : localData),
+          syncOffsetSec: remoteOffset,
+          updatedAt: remoteUpdatedAt || Date.now()
+        };
+        if (!merged.lyrics && Array.isArray(merged.lines)) {
+          merged.lyrics = merged.lines.map(l => l.orig).join('\n');
+        }
+
+        this.cache.set(cacheKey, merged);
+        if (window.Trove.utils?.saveLyricsToIDB) {
+          window.Trove.utils.saveLyricsToIDB(cacheKey, merged);
+        }
+
+        if (this.currentTrackPath === track.path && this.engine === engine) {
+          const offsetOnlyChanged =
+            localData &&
+            merged.lyrics === localData.lyrics &&
+            (merged.lines?.length || 0) === (localData.lines?.length || 0);
+
+          if (offsetOnlyChanged && this.currentData) {
+            this.currentData.syncOffsetSec = merged.syncOffsetSec;
+            this.currentData.updatedAt = merged.updatedAt;
+            this.updateSyncOffsetUI();
+            this._lastManualScrollAt = 0;
+            this.onTimeUpdate(this.getCurrentPlaybackTime());
+          } else {
+            this.renderLyrics(merged);
+          }
+        }
+      } catch (_) {}
+    },
+
     async fetchLyrics(forceRefresh = false) {
       const player = window.Trove.player;
       const track = player ? player.currentTrack : null;
@@ -1016,18 +1200,9 @@ Field rules for "lines":
 
       // 1. In-memory Cache Check
       if (!forceRefresh && this.cache.has(cacheKey)) {
-        this.renderLyrics(this.cache.get(cacheKey));
-        return;
-      }
-
-      const geminiKey = activeEngine === 'gemini' ? this.getGeminiApiKey() : '';
-      if (activeEngine === 'gemini' && !geminiKey) {
-        this.setLoading(false);
-        this.renderEmpty(
-          'API Key Needed',
-          'Add your API key in Settings to use Auto lyrics (or switch to YouTube).',
-          true
-        );
+        const memLyrics = this.cache.get(cacheKey);
+        this.renderLyrics(memLyrics);
+        this.syncLyricsFromD1Background(track, activeEngine, cacheKey, memLyrics);
         return;
       }
 
@@ -1045,6 +1220,27 @@ Field rules for "lines":
             this.cache.set(cacheKey, idbLyrics);
             this.renderLyrics(idbLyrics);
             this.setLoading(false);
+            this.syncLyricsFromD1Background(track, activeEngine, cacheKey, idbLyrics);
+            return;
+          }
+        }
+
+        // 3. Cloudflare D1 Cross-Device Cache Check
+        if (!forceRefresh) {
+          const d1Res = await this.fetchLyricsFromD1(track.path, activeEngine);
+          if (reqId !== this._activeRequestId) return;
+          const d1Lyrics = d1Res?.data;
+          if (d1Lyrics && (d1Lyrics.lyrics || (Array.isArray(d1Lyrics.lines) && d1Lyrics.lines.length > 0))) {
+            if (!d1Lyrics.lyrics && Array.isArray(d1Lyrics.lines)) {
+              d1Lyrics.lyrics = d1Lyrics.lines.map(l => l.orig).join('\n');
+            }
+            this._d1SyncedKeys.add(cacheKey);
+            this.cache.set(cacheKey, d1Lyrics);
+            if (window.Trove.utils?.saveLyricsToIDB) {
+              window.Trove.utils.saveLyricsToIDB(cacheKey, d1Lyrics);
+            }
+            this.renderLyrics(d1Lyrics);
+            this.setLoading(false);
             return;
           }
         }
@@ -1056,7 +1252,7 @@ Field rules for "lines":
           ? `${meta.safeStem}_ai.json`
           : `${meta.safeStem}.json`;
 
-        // 3. Direct Hugging Face Cache Check
+        // 4. Direct Hugging Face Cache Check
         if (!forceRefresh && repo && repo.id) {
           const hfJson = await this.fetchHFCachedLyrics(repo, state.token, hfFileName);
           if (reqId !== this._activeRequestId) return;
@@ -1065,20 +1261,32 @@ Field rules for "lines":
             if (window.Trove.utils?.saveLyricsToIDB) {
               window.Trove.utils.saveLyricsToIDB(cacheKey, hfJson);
             }
+            this.saveLyricsToD1(track.path, activeEngine, hfJson);
             this.renderLyrics(hfJson);
             this.setLoading(false);
             return;
           }
         }
 
-        // 4. Resolve YouTube videoId if available
+        const geminiKey = activeEngine === 'gemini' ? this.getGeminiApiKey() : '';
+        if (activeEngine === 'gemini' && !geminiKey) {
+          this.setLoading(false);
+          this.renderEmpty(
+            'API Key Needed',
+            'Add your API key in Settings to use Auto lyrics (or switch to YouTube).',
+            true
+          );
+          return;
+        }
+
+        // 5. Resolve YouTube videoId if available
         let videoId = null;
         if (window.Trove.recommendations && typeof window.Trove.recommendations.resolveVideoId === 'function') {
           videoId = await window.Trove.recommendations.resolveVideoId(track);
         }
         if (reqId !== this._activeRequestId) return;
 
-        // 5. Execute Selected Engine
+        // 6. Execute Selected Engine
         const lyricsData = activeEngine === 'gemini'
           ? await this.fetchGeminiLyrics(track, meta, forceRefresh, videoId, geminiKey)
           : await this.fetchStandardLyrics(track, meta, forceRefresh, videoId);
@@ -1092,10 +1300,14 @@ Field rules for "lines":
           if (preservedSyncOffset !== null && typeof lyricsData.syncOffsetSec !== 'number') {
             lyricsData.syncOffsetSec = preservedSyncOffset;
           }
+          if (typeof lyricsData.updatedAt !== 'number') {
+            lyricsData.updatedAt = Date.now();
+          }
           this.cache.set(cacheKey, lyricsData);
           if (window.Trove.utils?.saveLyricsToIDB) {
             window.Trove.utils.saveLyricsToIDB(cacheKey, lyricsData);
           }
+          this.saveLyricsToD1(track.path, activeEngine, lyricsData);
 
           if (state.token && repo && repo.id && repo.isBucket === false) {
             this.commitLyricsToHF(repo, state.token, hfFileName, lyricsData, meta.cleanName);
