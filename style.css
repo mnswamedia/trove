@@ -396,12 +396,26 @@ code, .font-mono {
   -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 8%, black 90%, transparent 100%);
 }
 
-/* Synced lyric line transitions */
+/* Synced lyric line states & transitions (theme-safe without Tailwind opacity collisions) */
 .lyric-line {
-  transition: opacity 0.22s ease, transform 0.22s ease, background-color 0.22s ease;
+  transition: opacity 0.2s ease, transform 0.2s ease, background-color 0.2s ease;
+}
+.lyric-line-dim {
+  opacity: 0.48;
+}
+.lyric-line-dim:hover {
+  opacity: 0.9;
 }
 .lyric-line-active {
-  transform: scale(1.015);
+  opacity: 1 !important;
+  transform: scale(1.02);
+  background-color: rgba(198, 172, 143, 0.22);
+  box-shadow: inset 0 0 0 1px rgba(198, 172, 143, 0.35);
+}
+html.dark .lyric-line-active,
+body.dark .lyric-line-active {
+  background-color: rgba(198, 172, 143, 0.16) !important;
+  box-shadow: inset 0 0 0 1px rgba(198, 172, 143, 0.32);
 }
 
 

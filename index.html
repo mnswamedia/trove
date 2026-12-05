@@ -571,9 +571,10 @@
             </div>
 
             <div class="flex items-center gap-0.5 sm:gap-1 text-stone-brown/75 dark:text-[#8b95a5] shrink-0">
-              <!-- Simple -0.5s / +0.5s Sync Offset Labels -->
-              <div id="lyrics-sync-adjust" class="hidden inline-flex items-center gap-1 mr-0.5 text-[11px] font-mono font-semibold">
+              <!-- Simple -0.5s [offset] +0.5s Sync Offset Controls -->
+              <div id="lyrics-sync-adjust" class="hidden inline-flex items-center gap-0.5 mr-0.5 text-[11px] font-mono font-semibold">
                 <button id="btn-lyrics-offset-minus-half" type="button" class="px-1.5 py-0.5 rounded-md bg-almond-cream/45 dark:bg-[#181c25] border border-almond-cream/80 dark:border-[#2b3240] text-stone-brown dark:text-[#c6ac8f] hover:text-black dark:hover:text-white transition cursor-pointer" title="Advance lyrics by 0.5s">-0.5s</button>
+                <button id="btn-lyrics-offset-val" type="button" class="px-1.5 py-0.5 rounded-md bg-white/80 dark:bg-[#222734] border border-almond-cream/80 dark:border-[#2b3240] text-jet-black dark:text-[#f3f4f6] font-bold min-w-[42px] text-center hover:ring-1 hover:ring-jet-black/20 dark:hover:ring-[#c6ac8f]/40 transition cursor-pointer" title="Current sync offset (tap to reset to 0.0s)">0.0s</button>
                 <button id="btn-lyrics-offset-plus-half" type="button" class="px-1.5 py-0.5 rounded-md bg-almond-cream/45 dark:bg-[#181c25] border border-almond-cream/80 dark:border-[#2b3240] text-stone-brown dark:text-[#c6ac8f] hover:text-black dark:hover:text-white transition cursor-pointer" title="Delay lyrics by 0.5s">+0.5s</button>
               </div>
               <button id="btn-lyrics-tap-sync" type="button" class="hidden p-1.5 rounded-lg hover:text-black dark:hover:text-white hover:bg-almond-cream/40 dark:hover:bg-[#202532] transition cursor-pointer" title="Sync to current playing line">
@@ -589,7 +590,7 @@
           </div>
 
           <!-- Scrollable Lyrics Body (Fills all remaining height) -->
-          <div id="lyrics-scroll-body" class="w-full flex-1 min-h-0 overflow-y-auto px-2 sm:px-4 py-3 text-center font-sans focus:outline-none no-scrollbar lyrics-fade-mask scroll-smooth">
+          <div id="lyrics-scroll-body" class="relative w-full flex-1 min-h-0 overflow-y-auto px-2 sm:px-4 py-3 text-center font-sans focus:outline-none no-scrollbar lyrics-fade-mask">
             <!-- Loading State -->
             <div id="lyrics-loading" class="h-full flex flex-col items-center justify-center gap-2.5 text-stone-brown/60 dark:text-[#8b95a5] py-8">
               <i data-lucide="loader-2" class="w-6 h-6 animate-spin text-stone-brown dark:text-[#c6ac8f]"></i>

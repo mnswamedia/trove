@@ -164,6 +164,7 @@ Field rules for "lines":
     isSyncPickMode: false,
     _activeRequestId: 0,
     _lastManualScrollAt: 0,
+    _syncRafId: null,
     cache: new Map(), // `${trackPath}::${engine}` -> lyricsData
     isLoading: false,
     elements: {},
@@ -184,6 +185,7 @@ Field rules for "lines":
         layersDropdown: document.getElementById('lyrics-layers-dropdown'),
         lyricsSyncAdjust: document.getElementById('lyrics-sync-adjust'),
         btnOffsetMinusHalf: document.getElementById('btn-lyrics-offset-minus-half'),
+        btnOffsetVal: document.getElementById('btn-lyrics-offset-val'),
         btnOffsetPlusHalf: document.getElementById('btn-lyrics-offset-plus-half'),
         btnTapSync: document.getElementById('btn-lyrics-tap-sync'),
         lyricsScrollBody: document.getElementById('lyrics-scroll-body'),
@@ -297,6 +299,15 @@ Field rules for "lines":
       }
     },
 
+    getCurrentPlaybackTime() {
+      const player = window.Trove.player;
+      const activeEl = player?.getActiveElement?.();
+      if (activeEl && activeEl.getAttribute('src')) {
+        return Number.isFinite(activeEl.currentTime) ? activeEl.currentTime : 0;
+      }
+      return Number.isFinite(player?.savedStartTime) ? player.savedStartTime : 0;
+    },
+
     getSyncOffset() {
       const val = Number(this.currentData?.syncOffsetSec);
       return Number.isFinite(val) ? val : 0;
@@ -319,6 +330,9 @@ Field rules for "lines":
       if (!show) return;
 
       const offsetStr = this.formatSyncOffset(this.getSyncOffset());
+      if (this.elements.btnOffsetVal) {
+        this.elements.btnOffsetVal.innerText = offsetStr;
+      }
       if (this.elements.btnOffsetMinusHalf) {
         this.elements.btnOffsetMinusHalf.title = `Advance lyrics by 0.5s (current: ${offsetStr})`;
       }
@@ -343,9 +357,7 @@ Field rules for "lines":
 
       this.updateSyncOffsetUI();
       this._lastManualScrollAt = 0;
-
-      const curTime = window.Trove.player?.getActiveElement?.()?.currentTime || 0;
-      this.onTimeUpdate(curTime);
+      this.onTimeUpdate(this.getCurrentPlaybackTime());
     },
 
     adjustSyncOffset(deltaSec) {
@@ -450,6 +462,15 @@ Field rules for "lines":
       bindOffsetBtn(this.elements.btnOffsetMinusHalf, -0.5);
       bindOffsetBtn(this.elements.btnOffsetPlusHalf, 0.5);
 
+      if (this.elements.btnOffsetVal) {
+        this.elements.btnOffsetVal.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (this.getSyncOffset() === 0) return;
+          this.setSyncOffset(0);
+          if (showToast) showToast('Sync offset reset to 0.0s');
+        });
+      }
+
       if (this.elements.btnTapSync) {
         this.elements.btnTapSync.addEventListener('click', (e) => {
           e.stopPropagation();
@@ -515,19 +536,23 @@ Field rules for "lines":
           const player = window.Trove.player;
           const activeEl = player?.getActiveElement?.();
           if (this.isSyncPickMode) {
-            const curTime = activeEl ? (activeEl.currentTime || 0) : 0;
+            const curTime = this.getCurrentPlaybackTime();
             const computedOffset = curTime - timeSec;
             this.setSyncPickMode(false);
             this.setSyncOffset(computedOffset);
             if (showToast) {
-              showToast(`Lyrics synced (${this.formatSyncOffset(this.getSyncOffset())})`);
+              showToast(`Synced ${this.formatSyncOffset(this.getSyncOffset())}`);
             }
             return;
           }
 
           if (activeEl) {
             const seekTarget = Math.max(0, timeSec + this.getSyncOffset());
-            activeEl.currentTime = seekTarget;
+            if (!activeEl.getAttribute('src')) {
+              player.savedStartTime = seekTarget;
+            } else {
+              activeEl.currentTime = seekTarget;
+            }
             this._lastManualScrollAt = 0;
             this.onTimeUpdate(seekTarget);
             if (activeEl.paused && typeof player.togglePlayPause === 'function') {
@@ -540,7 +565,10 @@ Field rules for "lines":
 
     switchTab(tab) {
       this.activeTab = tab;
-      if (tab !== 'lyrics') this.setSyncPickMode(false);
+      if (tab !== 'lyrics') {
+        this.setSyncPickMode(false);
+        this.stopSyncLoop();
+      }
       if (window.Trove.utils?.updateUrlParams) {
         window.Trove.utils.updateUrlParams({
           tab: tab === 'lyrics' ? 'lyrics' : null
@@ -1242,8 +1270,8 @@ Field rules for "lines":
             ? `data-time-sec="${line.timeSec}" title="Jump to ${esc(formatTimeTag(effectiveSec))}"`
             : '';
           const baseStateCls = hasSynced
-            ? 'opacity-55 hover:opacity-95'
-            : 'opacity-95';
+            ? 'lyric-line-dim'
+            : '';
           const cursorCls = isTimed ? 'cursor-pointer' : '';
 
           const canShowRoman = this.showRoman && Boolean(line.roman);
@@ -1292,11 +1320,34 @@ Field rules for "lines":
       }
 
       if (hasSynced) {
-        const curTime = window.Trove.player?.getActiveElement?.()?.currentTime || 0;
-        if (curTime > 0 || this.getSyncOffset() !== 0) {
-          this.onTimeUpdate(curTime);
-        }
+        this.onTimeUpdate(this.getCurrentPlaybackTime());
+        this.startSyncLoop();
+      } else {
+        this.stopSyncLoop();
       }
+    },
+
+    startSyncLoop() {
+      if (this._syncRafId) return;
+      if (typeof window.requestAnimationFrame !== 'function') return;
+      const tick = () => {
+        this._syncRafId = null;
+        if (this.activeTab !== 'lyrics' || !this.hasSyncedLines) return;
+        const player = window.Trove.player;
+        const activeEl = player?.getActiveElement?.();
+        if (activeEl && !activeEl.paused && !document.hidden && player?.isExpanded) {
+          this.onTimeUpdate(activeEl.currentTime || 0);
+        }
+        this._syncRafId = window.requestAnimationFrame(tick);
+      };
+      this._syncRafId = window.requestAnimationFrame(tick);
+    },
+
+    stopSyncLoop() {
+      if (this._syncRafId && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(this._syncRafId);
+      }
+      this._syncRafId = null;
     },
 
     onTimeUpdate(currentTimeSec) {
@@ -1308,12 +1359,12 @@ Field rules for "lines":
 
       const adjustedTime = currentTimeSec - this.getSyncOffset();
       let matchedIdx = -1;
+      let bestTime = -1;
       for (let i = 0; i < lineEls.length; i++) {
         const t = parseFloat(lineEls[i].dataset.timeSec);
-        if (Number.isFinite(t) && t <= adjustedTime + 0.15) {
+        if (Number.isFinite(t) && t <= adjustedTime + 0.12 && t >= bestTime) {
+          bestTime = t;
           matchedIdx = i;
-        } else {
-          break;
         }
       }
 
@@ -1321,19 +1372,21 @@ Field rules for "lines":
 
       const prevEl = this.activeLineIdx >= 0 ? lineEls[this.activeLineIdx] : null;
       if (prevEl) {
-        prevEl.classList.remove('lyric-line-active', 'opacity-100', 'bg-almond-cream/35', 'dark:bg-[#202634]');
-        prevEl.classList.add('opacity-55');
+        prevEl.classList.remove('lyric-line-active');
+        prevEl.classList.add('lyric-line-dim');
       }
 
       this.activeLineIdx = matchedIdx;
       const nextEl = matchedIdx >= 0 ? lineEls[matchedIdx] : null;
       if (nextEl) {
-        nextEl.classList.remove('opacity-55');
-        nextEl.classList.add('lyric-line-active', 'opacity-100', 'bg-almond-cream/35', 'dark:bg-[#202634]');
+        nextEl.classList.remove('lyric-line-dim');
+        nextEl.classList.add('lyric-line-active');
 
-        if (Date.now() - this._lastManualScrollAt > 3500) {
+        if (Date.now() - this._lastManualScrollAt > 3500 && this.elements.lyricsScrollBody) {
           try {
-            nextEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            const container = this.elements.lyricsScrollBody;
+            const targetTop = nextEl.offsetTop - (container.clientHeight / 2) + (nextEl.offsetHeight / 2);
+            container.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
           } catch (_) {}
         }
       }
@@ -1343,6 +1396,7 @@ Field rules for "lines":
       this.currentData = null;
       this.hasSyncedLines = false;
       this.activeLineIdx = -1;
+      this.stopSyncLoop();
 
       if (this.elements.lyricsContent) this.elements.lyricsContent.classList.add('hidden');
       if (this.elements.lyricsLoading) this.elements.lyricsLoading.classList.add('hidden');
