@@ -6,8 +6,56 @@
 import { jsonResponse } from "../common.js";
 import { ensureSchema } from "../db.js";
 
+function normalizeTargetUrl(rawToken) {
+  const clean = String(rawToken || "").trim();
+  if (!clean) return "";
+  if (/^[a-zA-Z0-9_-]{11}$/.test(clean)) {
+    return `https://www.youtube.com/watch?v=${clean}`;
+  }
+
+  let parsedStr = clean;
+  if (!/^https?:\/\//i.test(parsedStr)) {
+    parsedStr = `https://${parsedStr}`;
+  }
+
+  try {
+    const u = new URL(parsedStr);
+    const hostname = u.hostname.toLowerCase();
+    const isYouTube = hostname.includes("youtube.com") || hostname === "youtu.be" || hostname.endsWith(".youtu.be");
+
+    if (isYouTube) {
+      const ytHost = hostname.startsWith("music.") ? "music.youtube.com" : "www.youtube.com";
+      const rawList = (u.searchParams.get("list") || "").trim();
+      const listId = /^[a-zA-Z0-9_-]+$/.test(rawList) ? rawList : "";
+      const vid = extractYouTubeId(parsedStr);
+
+      if (listId) {
+        if (/^RD/i.test(listId) && vid) {
+          return `https://${ytHost}/watch?v=${vid}&list=${listId}`;
+        }
+        return `https://${ytHost}/playlist?list=${listId}`;
+      }
+      if (vid) {
+        return u.pathname.toLowerCase().includes("/shorts/")
+          ? `https://www.youtube.com/shorts/${vid}`
+          : `https://www.youtube.com/watch?v=${vid}`;
+      }
+    }
+
+    for (const p of ["si", "su", "feature", "pp", "igsh", "fbclid", "gclid", "ref", "source"]) {
+      u.searchParams.delete(p);
+    }
+    for (const k of Array.from(u.searchParams.keys())) {
+      if (/^utm_/i.test(k)) u.searchParams.delete(k);
+    }
+    return u.toString();
+  } catch (_) {
+    return parsedStr;
+  }
+}
+
 function parseTargetsList(rawText) {
-  if (Array.isArray(rawText)) return rawText;
+  if (Array.isArray(rawText)) return rawText.map(normalizeTargetUrl).filter(Boolean);
   const tokens = String(rawText || "").split(/[\r\n\t ]+/);
   const targets = [];
   const seen = new Set();
@@ -16,20 +64,8 @@ function parseTargetsList(rawText) {
     const clean = token.trim();
     if (!clean || clean.startsWith("#")) continue;
 
-    let target = clean;
-    const match = clean.match(/(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|watch\?(?:.*&)?v=|shorts\/|live\/))([a-zA-Z0-9_-]{11})/i);
-    if (match) {
-      const vid = match[1];
-      target = clean.toLowerCase().includes("/shorts/") 
-        ? `https://www.youtube.com/shorts/${vid}` 
-        : `https://www.youtube.com/watch?v=${vid}`;
-    } else if (/^[a-zA-Z0-9_-]{11}$/.test(clean)) {
-      target = `https://www.youtube.com/watch?v=${clean}`;
-    } else if (!clean.startsWith("http://") && !clean.startsWith("https://")) {
-      target = `https://${clean}`;
-    }
-
-    if (!seen.has(target)) {
+    const target = normalizeTargetUrl(clean);
+    if (target && !seen.has(target)) {
       seen.add(target);
       targets.push(target);
     }
@@ -283,13 +319,23 @@ export async function handleIngest(request, env, url) {
         }
 
         if (existingItem) {
+          const derivedSongId = songId || extractYouTubeId(urlTarget);
+          const itemTitle = title || (derivedSongId ? `YouTube (${derivedSongId})` : "");
           await env.DB.prepare(`
             UPDATE ingest_items
             SET status = 'downloading',
+                url = CASE WHEN ? != '' THEN ? ELSE url END,
+                song_id = CASE WHEN ? != '' THEN ? ELSE song_id END,
+                title = CASE WHEN ? != '' THEN ? ELSE title END,
                 started_at = COALESCE(started_at, ?),
                 updated_at = ?
             WHERE id = ?
-          `).bind(now, now, existingItem.id).run();
+          `).bind(
+            urlTarget, urlTarget,
+            derivedSongId, derivedSongId,
+            itemTitle, itemTitle,
+            now, now, existingItem.id
+          ).run();
         } else {
           const itemId = `item_${activeRunId}_${trackIndex || Date.now().toString(36)}`;
           const derivedSongId = songId || extractYouTubeId(urlTarget);
@@ -345,6 +391,7 @@ export async function handleIngest(request, env, url) {
           await env.DB.prepare(`
             UPDATE ingest_items
             SET status = ?,
+                url = CASE WHEN ? != '' THEN ? ELSE url END,
                 title = CASE WHEN ? != '' THEN ? ELSE title END,
                 song_id = CASE WHEN ? != '' THEN ? ELSE song_id END,
                 format = CASE WHEN ? != '' THEN ? ELSE format END,
@@ -356,6 +403,7 @@ export async function handleIngest(request, env, url) {
             WHERE id = ?
           `).bind(
             finalItemStatus,
+            urlTarget, urlTarget,
             title, title,
             derivedSongId, derivedSongId,
             itemFormat, itemFormat,

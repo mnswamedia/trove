@@ -32,7 +32,12 @@ from core.logger import (
 )
 from core.warp import WarpTunnel, get_live_proxies
 from core.storage import StorageClient
-from core.downloader import MediaDownloader
+from core.downloader import (
+    MediaDownloader,
+    load_archive_ids,
+    needs_expansion,
+    extract_video_id_from_str,
+)
 
 # ==============================================================================
 # Configuration Toggles
@@ -41,6 +46,8 @@ YOUTUBE_PLAYER_CLIENTS = os.getenv("YOUTUBE_PLAYER_CLIENTS", "android,ios,mweb,t
 ENABLE_PROXY_FALLBACK = os.getenv("ENABLE_PROXY_FALLBACK", "false").lower() in ("true", "1", "yes")
 MAX_PROXY_ATTEMPTS = int(os.getenv("MAX_PROXY_ATTEMPTS", "5"))
 CHUNK_SIZE = int(os.getenv("CHUNK_SIZE", "3"))
+MAX_MIX_ITEMS = int(os.getenv("MAX_MIX_ITEMS", "100"))
+ENV_PAUSE_SECONDS = os.getenv("PAUSE_SECONDS", "").strip()
 
 
 def main():
@@ -139,6 +146,57 @@ def main():
             max_warp_regens = 3
             warp_regens_count = 0
 
+            # 5b. Expand playlists, Mixes (capped at MAX_MIX_ITEMS), and channel (/videos + /releases) targets
+            archive_ids = load_archive_ids(archive_file)
+            expanded_targets = []
+            seen_target_keys = set()
+            pre_skipped_count = 0
+
+            for raw_target in targets:
+                if needs_expansion(raw_target):
+                    log_event("info", "ingest:expand", target=raw_target, max_mix_items=MAX_MIX_ITEMS, message=f"Expanding playlist/channel: {raw_target}")
+                    exp_ok, sub_targets, exp_err = downloader.expand_target(raw_target, max_mix_items=MAX_MIX_ITEMS)
+                    if not exp_ok and exp_err:
+                        is_sign_in_err = any(phrase in exp_err.lower() for phrase in [
+                            "sign in to confirm", "sign in to continue", "confirm you're not a bot", "not a bot", "bot confirmation"
+                        ])
+                        if is_sign_in_err and warp_regens_count < max_warp_regens and warp_tunnel:
+                            warp_regens_count += 1
+                            log_event("warn", "ingest:warp_renew", regen=warp_regens_count, max_regens=max_warp_regens, target=raw_target, error=exp_err, message=f"Sign-in block during expansion. Renewing WARP ({warp_regens_count}/{max_warp_regens})...")
+                            new_proxy = warp_tunnel.renew()
+                            if new_proxy:
+                                downloader.proxy = new_proxy
+                                exp_ok, sub_targets, exp_err = downloader.expand_target(raw_target, max_mix_items=MAX_MIX_ITEMS)
+
+                    if exp_ok:
+                        log_event("info", "ingest:expand", target=raw_target, discovered_count=len(sub_targets), message=f"Expanded {raw_target} -> {len(sub_targets)} track(s)")
+                    else:
+                        log_event("warn", "ingest:expand", target=raw_target, error=exp_err, message=f"Expansion failed ({exp_err}); falling back to direct target")
+                        sub_targets = [raw_target]
+                else:
+                    sub_targets = [raw_target]
+
+                for sub_url in sub_targets:
+                    vid = extract_video_id_from_str(sub_url)
+                    dedup_key = vid or sub_url
+                    if dedup_key in seen_target_keys:
+                        continue
+                    seen_target_keys.add(dedup_key)
+                    if vid and vid in archive_ids:
+                        pre_skipped_count += 1
+                        continue
+                    expanded_targets.append(sub_url)
+
+            if pre_skipped_count > 0:
+                log_event("info", "ingest:ledger", skipped_existing=pre_skipped_count, remaining=len(expanded_targets), message=f"Skipped {pre_skipped_count} track(s) already in all_songs.txt; {len(expanded_targets)} queued")
+
+            targets = expanded_targets
+            total_targets = len(targets)
+            if total_targets > 0:
+                send_telemetry_event("run_started", run_id=JOB_ID, total_tracks=total_targets, format=media_format, bucket_id=bucket_id)
+
+            pause_seconds = int(ENV_PAUSE_SECONDS) if ENV_PAUSE_SECONDS.isdigit() else (4 if total_targets > 10 else 10)
+
             def flush_chunk(reason="chunk"):
                 nonlocal total_uploaded, chunk_number
                 pending = downloader.get_pending_media(uploaded_media_paths)
@@ -235,9 +293,9 @@ def main():
 
             # 6. Process Targets Sequentially
             for target_idx, target in enumerate(targets, 1):
-                if target_idx > 1:
-                    log_event("info", "ingest:flow", target_index=target_idx, total_targets=total_targets, pause_seconds=10, message=f"Pausing 10s before target {target_idx}/{total_targets}")
-                    time.sleep(10)
+                if target_idx > 1 and pause_seconds > 0:
+                    log_event("info", "ingest:flow", target_index=target_idx, total_targets=total_targets, pause_seconds=pause_seconds, message=f"Pausing {pause_seconds}s before target {target_idx}/{total_targets}")
+                    time.sleep(pause_seconds)
 
                 log_event("info", "ingest:download", target_index=target_idx, total_targets=total_targets, target=target, message=f"Ingesting target [{target_idx}/{total_targets}]: {target}")
                 send_telemetry_event("item_started", run_id=JOB_ID, track_index=target_idx, url=target)
@@ -288,11 +346,13 @@ def main():
                                         "sign in to confirm", "sign in to continue", "confirm you're not a bot", "not a bot"
                                     ])
                                     if is_still_sign_in:
+                                        flush_chunk(reason="Flush downloaded songs before abort")
                                         log_event("error", "ingest:fatal_bot_block", target=target, error=err_msg_w, message=f"Target still failed with sign-in error after WARP renewal ({warp_regens_count}/{max_warp_regens}). Aborting ingestion run.")
                                         send_progress_ping("failed", title=f"Bot block persists after WARP renewal: {err_msg_w}")
                                         send_telemetry_event("run_failed", run_id=JOB_ID, error=err_msg_w)
                                         sys.exit(1)
                         else:
+                            flush_chunk(reason="Flush downloaded songs before abort")
                             log_event("error", "ingest:fatal_bot_block", target=target, error=err_msg, message=f"Sign-in bot block encountered and max WARP renewals ({max_warp_regens}) exhausted. Aborting ingestion run.")
                             send_progress_ping("failed", title=f"Bot block encountered ({err_msg})")
                             send_telemetry_event("run_failed", run_id=JOB_ID, error=err_msg)
@@ -317,7 +377,7 @@ def main():
                     elif not target_success and not is_sign_in_err:
                         log_event("info", "ingest:proxy", message="Proxy fallback is disabled (ENABLE_PROXY_FALLBACK=False). Skipping proxies.")
 
-                    if not target_success and dl_status != "skipped_archive":
+                    if not target_success and dl_status not in ("skipped_archive", "skipped_filter"):
                         log_event("error", "ingest:download", target=target, error=err_msg, message=f"All download attempts failed for {target}")
 
                 if target_success:
@@ -379,13 +439,14 @@ def main():
 
                     if len(pending_now) >= CHUNK_SIZE:
                         flush_chunk(reason=f"Reached threshold of {CHUNK_SIZE} songs")
-                elif dl_status == "skipped_archive":
+                elif dl_status in ("skipped_archive", "skipped_filter"):
+                    skip_reason = "already_in_archive" if dl_status == "skipped_archive" else "filtered_short_or_live"
                     target_results.append({
                         "id": "",
                         "url": target,
                         "title": target,
                         "status": "skipped",
-                        "message": "already_in_archive"
+                        "message": skip_reason
                     })
                     send_telemetry_event(
                         "item_ended",

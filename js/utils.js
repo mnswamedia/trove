@@ -100,7 +100,7 @@
       .replace(/'/g, '&#039;');
   }
 
-  // YouTube and Media URL Cleaner (Strips playlists tracking tokens, ?si=..., ?su=..., &feature=..., utm_*, etc.)
+  // YouTube and Media URL Cleaner (Preserves playlists/Mixes & channel URLs while stripping tracking params)
   function cleanYouTubeUrl(urlStr) {
     if (!urlStr) return '';
     let trimmed = urlStr.trim();
@@ -111,30 +111,47 @@
       return `https://www.youtube.com/watch?v=${trimmed}`;
     }
 
-    // Directly extract 11-char YouTube ID (handles youtu.be, watch?v=, watch?...&v=, shorts/, live/, embed/, v/)
-    const match = trimmed.match(/(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|watch\?(?:.*&)?v=|shorts\/|live\/))([a-zA-Z0-9_-]{11})/i);
-    if (match && match[1]) {
-      const vid = match[1];
-      if (trimmed.toLowerCase().includes('/shorts/')) {
-        return `https://www.youtube.com/shorts/${vid}`;
-      }
-      return `https://www.youtube.com/watch?v=${vid}`;
-    }
-
-    // Check for YouTube / YouTube Music playlist URL (extract list= parameter cleanly without tracking query params)
-    const playlistMatch = trimmed.match(/(?:youtube\.com|youtu\.be)\/.*[?&]list=([a-zA-Z0-9_-]+)/i);
-    if (playlistMatch && playlistMatch[1]) {
-      return `https://www.youtube.com/playlist?list=${playlistMatch[1]}`;
-    }
-
-    // Fallback: parse URL and strip tracking parameters (si, su, feature, pp, igsh, fbclid, gclid, utm_*, etc.)
     let parsedUrl = trimmed;
     if (!/^https?:\/\//i.test(parsedUrl) && (parsedUrl.includes('youtube.com') || parsedUrl.includes('youtu.be') || parsedUrl.includes('.'))) {
       parsedUrl = 'https://' + parsedUrl;
     }
 
+    const extractVidFromStr = (str) => {
+      const m = str.match(/(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|watch\?(?:.*&)?v=|shorts\/|live\/))([a-zA-Z0-9_-]{11})/i);
+      return m && m[1] ? m[1] : null;
+    };
+
     try {
       const u = new URL(parsedUrl);
+      const hostname = u.hostname.toLowerCase();
+      const isYouTubeHost = hostname.includes('youtube.com') || hostname === 'youtu.be' || hostname.endsWith('.youtu.be');
+
+      if (isYouTubeHost) {
+        const ytHost = hostname.startsWith('music.') ? 'music.youtube.com' : 'www.youtube.com';
+        const rawListId = (u.searchParams.get('list') || '').trim();
+        const listId = /^[a-zA-Z0-9_-]+$/.test(rawListId) ? rawListId : '';
+
+        let videoId = (u.searchParams.get('v') || '').trim();
+        if (!/^[a-zA-Z0-9_-]{11}$/.test(videoId)) {
+          videoId = extractVidFromStr(u.toString()) || '';
+        }
+
+        if (listId) {
+          // Mix playlists (RD...) are generated from the seed video ID, so preserve both v= and list=
+          if (/^RD/i.test(listId) && videoId) {
+            return `https://${ytHost}/watch?v=${videoId}&list=${listId}`;
+          }
+          return `https://${ytHost}/playlist?list=${listId}`;
+        }
+
+        if (videoId) {
+          if (u.pathname.toLowerCase().includes('/shorts/')) {
+            return `https://www.youtube.com/shorts/${videoId}`;
+          }
+          return `https://www.youtube.com/watch?v=${videoId}`;
+        }
+      }
+
       const trackingParams = ['si', 'su', 'feature', 'pp', 'igsh', 'fbclid', 'gclid', 'ref', 'source'];
       trackingParams.forEach(p => u.searchParams.delete(p));
       Array.from(u.searchParams.keys()).forEach(key => {
@@ -144,6 +161,22 @@
       });
       return u.toString();
     } catch (_) {
+      const listMatch = trimmed.match(/[?&]list=([a-zA-Z0-9_-]+)/i);
+      const vid = extractVidFromStr(trimmed);
+      if (listMatch && listMatch[1]) {
+        const listId = listMatch[1];
+        const ytHost = trimmed.toLowerCase().includes('music.youtube.com') ? 'music.youtube.com' : 'www.youtube.com';
+        if (/^RD/i.test(listId) && vid) {
+          return `https://${ytHost}/watch?v=${vid}&list=${listId}`;
+        }
+        return `https://${ytHost}/playlist?list=${listId}`;
+      }
+      if (vid) {
+        if (trimmed.toLowerCase().includes('/shorts/')) {
+          return `https://www.youtube.com/shorts/${vid}`;
+        }
+        return `https://www.youtube.com/watch?v=${vid}`;
+      }
       return trimmed
         .replace(/([?&])(?:si|su|feature|pp|igsh|fbclid|gclid|utm_[a-zA-Z0-9_]+)=[^&\s#]+/gi, '$1')
         .replace(/[?&]+$/, '')

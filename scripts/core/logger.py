@@ -8,6 +8,7 @@ import re
 import json
 import urllib.request
 from datetime import datetime, timezone
+from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
 
 # Cloudflare Worker Telemetry Configuration
 CF_WORKER_URL = os.environ.get("CF_WORKER_URL", "").strip()
@@ -113,34 +114,72 @@ def format_duration(seconds_val):
 
 
 def parse_targets(raw_text: str):
-    """Extract, normalize, and deduplicate YouTube URLs or 11-char IDs from text."""
+    """Extract, normalize, and deduplicate YouTube URLs (including playlists, Mixes & channels) or IDs."""
     targets = []
     tokens = re.split(r'[\r\n\t ]+', raw_text.strip())
+    tracking_params = {"si", "su", "feature", "pp", "igsh", "fbclid", "gclid", "ref", "source"}
+
     for token in tokens:
         clean = token.strip()
         if not clean or clean.startswith("#"):
             continue
 
-        m = re.search(r'(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|watch\?(?:.*&)?v=|shorts\/|live\/))([a-zA-Z0-9_-]{11})', clean, re.IGNORECASE)
-        if m:
-            video_id = m.group(1)
-            if "/shorts/" in clean.lower():
-                clean = f"https://www.youtube.com/shorts/{video_id}"
+        if re.match(r"^[a-zA-Z0-9_-]{11}$", clean):
+            targets.append(f"https://www.youtube.com/watch?v={clean}")
+            continue
+
+        candidate = clean
+        if not candidate.startswith("http://") and not candidate.startswith("https://"):
+            if "youtube.com" in candidate or "youtu.be" in candidate or "." in candidate:
+                candidate = f"https://{candidate}"
             else:
-                clean = f"https://www.youtube.com/watch?v={video_id}"
-            targets.append(clean)
-        elif re.match(r"^[a-zA-Z0-9_-]{11}$", clean):
-            targets.append(f"https://www.youtube.com/watch?v={clean}")
-        elif "youtube.com" in clean or "youtu.be" in clean:
-            clean = re.sub(r'[?&](?:si|su|feature|pp|igsh|fbclid|utm_[a-zA-Z0-9_]+)=[^&\s#]+', '', clean)
-            clean = re.sub(r'[?&]+$', '', clean)
-            if not clean.startswith("http://") and not clean.startswith("https://"):
-                clean = f"https://{clean}"
-            targets.append(clean)
-        elif clean.startswith("http://") or clean.startswith("https://"):
-            targets.append(clean)
-        else:
-            targets.append(f"https://www.youtube.com/watch?v={clean}")
+                targets.append(f"https://www.youtube.com/watch?v={candidate}")
+                continue
+
+        vid_match = re.search(
+            r'(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|watch\?(?:.*&)?v=|shorts\/|live\/))([a-zA-Z0-9_-]{11})',
+            candidate,
+            re.IGNORECASE,
+        )
+        vid = vid_match.group(1) if vid_match else ""
+
+        try:
+            parsed = urlparse(candidate)
+            host = (parsed.hostname or "").lower()
+            is_yt = "youtube.com" in host or host == "youtu.be" or host.endswith(".youtu.be")
+            qs = parse_qs(parsed.query, keep_blank_values=False)
+
+            if is_yt:
+                yt_host = "music.youtube.com" if host.startswith("music.") else "www.youtube.com"
+                raw_list = (qs.get("list") or [""])[0].strip()
+                list_id = raw_list if re.match(r"^[a-zA-Z0-9_-]+$", raw_list) else ""
+                if not vid and "v" in qs:
+                    v_param = (qs["v"][0] or "").strip()
+                    if re.match(r"^[a-zA-Z0-9_-]{11}$", v_param):
+                        vid = v_param
+
+                if list_id:
+                    if list_id.upper().startswith("RD") and vid:
+                        targets.append(f"https://{yt_host}/watch?v={vid}&list={list_id}")
+                    else:
+                        targets.append(f"https://{yt_host}/playlist?list={list_id}")
+                    continue
+
+                if vid:
+                    if "/shorts/" in parsed.path.lower():
+                        targets.append(f"https://www.youtube.com/shorts/{vid}")
+                    else:
+                        targets.append(f"https://www.youtube.com/watch?v={vid}")
+                    continue
+
+            filtered_qs = {
+                k: v for k, v in qs.items()
+                if k.lower() not in tracking_params and not k.lower().startswith("utm_")
+            }
+            new_query = urlencode(filtered_qs, doseq=True)
+            targets.append(urlunparse((parsed.scheme or "https", parsed.netloc, parsed.path, parsed.params, new_query, "")))
+        except Exception:
+            targets.append(candidate)
 
     seen = set()
     deduped = []
