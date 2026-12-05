@@ -612,7 +612,7 @@ async function runGeminiLyricsLoop({ title, artist, duration, geminiKey, videoId
         videoId: videoId || null,
         lang: cmd.lang || null,
         synced: norm.hasSynced,
-        source: cmd.source ? `Gemini AI (${cmd.source})` : "Gemini AI",
+        source: cmd.source || "Auto",
         trackName: cmd.title || title || null,
         artistName: cmd.artist || artist || null,
         lines: norm.lines,

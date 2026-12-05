@@ -170,27 +170,22 @@ Field rules for "lines":
 
     init() {
       this.elements = {
+        stageMusic: document.getElementById('stage-music'),
         tabSwitcher: document.getElementById('player-tab-switcher'),
-        tabBtnCover: document.getElementById('tab-btn-cover'),
-        tabBtnLyrics: document.getElementById('tab-btn-lyrics'),
+        btnToggleCoverLyrics: document.getElementById('btn-toggle-cover-lyrics'),
+        btnToggleCoverLyricsIcon: document.getElementById('btn-toggle-cover-lyrics-icon'),
+        btnToggleCoverLyricsLabel: document.getElementById('btn-toggle-cover-lyrics-label'),
         coverContainer: document.getElementById('expanded-cover-art'),
         lyricsContainer: document.getElementById('expanded-lyrics-container'),
-        btnModeStandard: document.getElementById('btn-lyrics-mode-standard'),
-        btnModeGemini: document.getElementById('btn-lyrics-mode-gemini'),
-        layerToggles: document.getElementById('lyrics-layer-toggles'),
-        btnToggleOrig: document.getElementById('btn-toggle-orig'),
-        btnToggleRoman: document.getElementById('btn-toggle-roman'),
-        btnToggleMeaning: document.getElementById('btn-toggle-meaning'),
-        lyricsSyncBar: document.getElementById('lyrics-sync-bar'),
-        btnOffsetMinus1: document.getElementById('btn-lyrics-offset-minus-1'),
+        btnEngineToggle: document.getElementById('btn-lyrics-engine-toggle'),
+        lyricsEngineLabel: document.getElementById('lyrics-engine-label'),
+        layersDropdownContainer: document.getElementById('lyrics-layers-dropdown-container'),
+        btnLayersMenu: document.getElementById('btn-lyrics-layers-menu'),
+        layersDropdown: document.getElementById('lyrics-layers-dropdown'),
+        lyricsSyncAdjust: document.getElementById('lyrics-sync-adjust'),
         btnOffsetMinusHalf: document.getElementById('btn-lyrics-offset-minus-half'),
-        btnOffsetVal: document.getElementById('btn-lyrics-offset-val'),
         btnOffsetPlusHalf: document.getElementById('btn-lyrics-offset-plus-half'),
-        btnOffsetPlus1: document.getElementById('btn-lyrics-offset-plus-1'),
-        btnOffsetReset: document.getElementById('btn-lyrics-offset-reset'),
         btnTapSync: document.getElementById('btn-lyrics-tap-sync'),
-        btnTapSyncLabel: document.getElementById('btn-lyrics-tap-sync-label'),
-        lyricsSourceBadge: document.getElementById('lyrics-source-badge'),
         lyricsScrollBody: document.getElementById('lyrics-scroll-body'),
         lyricsLoading: document.getElementById('lyrics-loading'),
         lyricsLoadingLabel: document.getElementById('lyrics-loading-label'),
@@ -309,16 +304,21 @@ Field rules for "lines":
     },
 
     updateSyncOffsetUI() {
-      if (!this.elements.lyricsSyncBar) return;
-      this.elements.lyricsSyncBar.classList.toggle('hidden', !this.hasSyncedLines);
-      if (!this.hasSyncedLines) return;
-
-      const offset = this.getSyncOffset();
-      if (this.elements.btnOffsetVal) {
-        this.elements.btnOffsetVal.innerText = this.formatSyncOffset(offset);
+      const show = Boolean(this.hasSyncedLines);
+      if (this.elements.lyricsSyncAdjust) {
+        this.elements.lyricsSyncAdjust.classList.toggle('hidden', !show);
       }
-      if (this.elements.btnOffsetReset) {
-        this.elements.btnOffsetReset.classList.toggle('hidden', offset === 0);
+      if (this.elements.btnTapSync) {
+        this.elements.btnTapSync.classList.toggle('hidden', !show);
+      }
+      if (!show) return;
+
+      const offsetStr = this.formatSyncOffset(this.getSyncOffset());
+      if (this.elements.btnOffsetMinusHalf) {
+        this.elements.btnOffsetMinusHalf.title = `Advance lyrics by 0.5s (current: ${offsetStr})`;
+      }
+      if (this.elements.btnOffsetPlusHalf) {
+        this.elements.btnOffsetPlusHalf.title = `Delay lyrics by 0.5s (current: ${offsetStr})`;
       }
     },
 
@@ -350,90 +350,79 @@ Field rules for "lines":
     setSyncPickMode(active) {
       this.isSyncPickMode = Boolean(active && this.hasSyncedLines);
       if (this.elements.btnTapSync) {
+        const baseHidden = this.hasSyncedLines ? '' : ' hidden';
         this.elements.btnTapSync.className = this.isSyncPickMode
-          ? 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-amber-500 bg-amber-500 text-white dark:bg-[#c6ac8f] dark:border-[#c6ac8f] dark:text-[#0e1116] text-[10px] font-mono font-bold shadow-xs animate-pulse transition cursor-pointer'
-          : 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-almond-cream/80 dark:border-[#282e3b] bg-almond-cream/40 dark:bg-[#181c25] text-[10px] font-mono font-semibold text-stone-brown dark:text-[#c6ac8f] hover:text-black dark:hover:text-white hover:bg-white dark:hover:bg-[#252b38] transition cursor-pointer';
-      }
-      if (this.elements.btnTapSyncLabel) {
-        this.elements.btnTapSyncLabel.innerText = this.isSyncPickMode ? 'Tap line...' : 'Sync Here';
+          ? `p-1.5 rounded-lg text-amber-600 dark:text-[#c6ac8f] bg-amber-500/15 dark:bg-[#c6ac8f]/20 animate-pulse transition cursor-pointer${baseHidden}`
+          : `p-1.5 rounded-lg hover:text-black dark:hover:text-white hover:bg-almond-cream/40 dark:hover:bg-[#202532] transition cursor-pointer${baseHidden}`;
       }
     },
 
     updateEngineSwitchUI() {
-      const isGemini = this.engine === 'gemini';
-      const activeCls = 'px-2 py-0.5 rounded-md transition cursor-pointer bg-white dark:bg-[#252b38] text-jet-black dark:text-[#f3f4f6] shadow-xs flex items-center gap-1';
-      const inactiveCls = 'px-2 py-0.5 rounded-md transition cursor-pointer text-stone-brown dark:text-[#9aa4b2] hover:text-black dark:hover:text-white flex items-center gap-1';
-
-      if (this.elements.btnModeStandard) {
-        this.elements.btnModeStandard.className = isGemini ? inactiveCls : activeCls;
+      const isAuto = this.engine === 'gemini';
+      if (this.elements.lyricsEngineLabel) {
+        this.elements.lyricsEngineLabel.innerText = isAuto ? 'Auto' : 'YouTube';
       }
-      if (this.elements.btnModeGemini) {
-        this.elements.btnModeGemini.className = isGemini ? activeCls : inactiveCls;
+      if (this.elements.btnEngineToggle) {
+        this.elements.btnEngineToggle.className = isAuto
+          ? 'inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-jet-black text-white dark:bg-[#c6ac8f] dark:text-[#0e1116] border border-jet-black dark:border-[#c6ac8f] text-[11px] font-semibold transition cursor-pointer shadow-xs shrink-0'
+          : 'inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-almond-cream/55 dark:bg-[#181c25] border border-almond-cream/90 dark:border-[#2b3240] text-[11px] font-semibold text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream dark:hover:bg-[#232836] transition cursor-pointer shadow-xs shrink-0';
       }
     },
 
     updateLayerToggleUI() {
-      const onCls = 'px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold border transition cursor-pointer bg-jet-black text-white border-jet-black dark:bg-[#c6ac8f] dark:text-[#0e1116] dark:border-[#c6ac8f]';
-      const offCls = 'px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold border transition cursor-pointer bg-transparent text-stone-brown/70 border-almond-cream dark:text-[#8b95a5] dark:border-[#2b3240] hover:text-black dark:hover:text-white';
-
-      if (this.elements.btnToggleOrig) {
-        this.elements.btnToggleOrig.className = this.showOrig ? onCls : offCls;
-      }
-      if (this.elements.btnToggleRoman) {
-        this.elements.btnToggleRoman.className = this.showRoman ? onCls : offCls;
-      }
-      if (this.elements.btnToggleMeaning) {
-        this.elements.btnToggleMeaning.className = this.showMeaning ? onCls : offCls;
-      }
+      if (!this.elements.layersDropdown) return;
+      const stateMap = {
+        orig: this.showOrig,
+        roman: this.showRoman,
+        meaning: this.showMeaning
+      };
+      this.elements.layersDropdown.querySelectorAll('.lyrics-layer-option').forEach((opt) => {
+        const layer = opt.dataset.layer;
+        const icon = opt.querySelector('.layer-check-icon');
+        if (icon) {
+          icon.classList.toggle('hidden', !stateMap[layer]);
+        }
+      });
     },
 
     setupEventListeners() {
-      if (this.elements.tabBtnCover) {
-        this.elements.tabBtnCover.addEventListener('click', (e) => {
+      if (this.elements.btnToggleCoverLyrics) {
+        this.elements.btnToggleCoverLyrics.addEventListener('click', (e) => {
           e.stopPropagation();
-          this.switchTab('cover');
+          this.switchTab(this.activeTab === 'lyrics' ? 'cover' : 'lyrics');
         });
       }
 
-      if (this.elements.tabBtnLyrics) {
-        this.elements.tabBtnLyrics.addEventListener('click', (e) => {
+      if (this.elements.btnEngineToggle) {
+        this.elements.btnEngineToggle.addEventListener('click', (e) => {
           e.stopPropagation();
-          this.switchTab('lyrics');
+          this.setEngine(this.engine === 'gemini' ? 'standard' : 'gemini');
         });
       }
 
-      if (this.elements.btnModeStandard) {
-        this.elements.btnModeStandard.addEventListener('click', (e) => {
+      if (this.elements.btnLayersMenu && this.elements.layersDropdown) {
+        this.elements.btnLayersMenu.addEventListener('click', (e) => {
           e.stopPropagation();
-          this.setEngine('standard');
+          this.elements.layersDropdown.classList.toggle('hidden');
+          if (window.lucide) window.lucide.createIcons();
         });
-      }
 
-      if (this.elements.btnModeGemini) {
-        this.elements.btnModeGemini.addEventListener('click', (e) => {
+        this.elements.layersDropdown.addEventListener('click', (e) => {
+          const opt = e.target.closest('.lyrics-layer-option');
+          if (!opt) return;
           e.stopPropagation();
-          this.setEngine('gemini');
+          this.toggleLayer(opt.dataset.layer);
         });
-      }
 
-      if (this.elements.btnToggleOrig) {
-        this.elements.btnToggleOrig.addEventListener('click', (e) => {
-          e.stopPropagation();
-          this.toggleLayer('orig');
-        });
-      }
-
-      if (this.elements.btnToggleRoman) {
-        this.elements.btnToggleRoman.addEventListener('click', (e) => {
-          e.stopPropagation();
-          this.toggleLayer('roman');
-        });
-      }
-
-      if (this.elements.btnToggleMeaning) {
-        this.elements.btnToggleMeaning.addEventListener('click', (e) => {
-          e.stopPropagation();
-          this.toggleLayer('meaning');
+        document.addEventListener('click', (e) => {
+          if (
+            this.elements.layersDropdown &&
+            !this.elements.layersDropdown.classList.contains('hidden') &&
+            this.elements.layersDropdownContainer &&
+            !this.elements.layersDropdownContainer.contains(e.target)
+          ) {
+            this.elements.layersDropdown.classList.add('hidden');
+          }
         });
       }
 
@@ -442,19 +431,13 @@ Field rules for "lines":
         el.addEventListener('click', (e) => {
           e.stopPropagation();
           this.adjustSyncOffset(delta);
+          if (showToast) {
+            showToast(`Sync offset: ${this.formatSyncOffset(this.getSyncOffset())}`);
+          }
         });
       };
-      bindOffsetBtn(this.elements.btnOffsetMinus1, -1.0);
       bindOffsetBtn(this.elements.btnOffsetMinusHalf, -0.5);
       bindOffsetBtn(this.elements.btnOffsetPlusHalf, 0.5);
-      bindOffsetBtn(this.elements.btnOffsetPlus1, 1.0);
-
-      if (this.elements.btnOffsetReset) {
-        this.elements.btnOffsetReset.addEventListener('click', (e) => {
-          e.stopPropagation();
-          this.setSyncOffset(0);
-        });
-      }
 
       if (this.elements.btnTapSync) {
         this.elements.btnTapSync.addEventListener('click', (e) => {
@@ -463,21 +446,6 @@ Field rules for "lines":
           this.setSyncPickMode(next);
           if (next && showToast) {
             showToast('Tap the lyric line playing right now');
-          }
-        });
-      }
-
-      if (this.elements.btnOffsetVal) {
-        this.elements.btnOffsetVal.addEventListener('click', (e) => {
-          e.stopPropagation();
-          const cur = this.getSyncOffset();
-          const input = window.prompt('Set lyrics sync offset in seconds (+ delays lyrics, - advances):', String(cur));
-          if (input === null) return;
-          const val = parseFloat(input.trim());
-          if (Number.isFinite(val)) {
-            this.setSyncOffset(val);
-          } else if (showToast) {
-            showToast('Enter a valid number (e.g. -2.5 or 3)');
           }
         });
       }
@@ -585,16 +553,19 @@ Field rules for "lines":
     updateTabUI() {
       const isLyrics = this.activeTab === 'lyrics';
 
-      if (this.elements.tabBtnCover) {
-        this.elements.tabBtnCover.className = isLyrics
-          ? 'px-3 py-1 rounded-lg text-xs font-medium transition text-stone-brown dark:text-[#9aa4b2] hover:text-black dark:hover:text-white flex items-center gap-1.5'
-          : 'px-3 py-1 rounded-lg text-xs font-semibold transition bg-white dark:bg-[#252b38] text-jet-black dark:text-[#f3f4f6] shadow-sm flex items-center gap-1.5';
+      if (this.elements.btnToggleCoverLyricsLabel) {
+        this.elements.btnToggleCoverLyricsLabel.innerText = isLyrics ? 'Lyrics' : 'Cover';
+      }
+      if (this.elements.btnToggleCoverLyricsIcon) {
+        this.elements.btnToggleCoverLyricsIcon.setAttribute('data-lucide', isLyrics ? 'mic-2' : 'disc');
+      }
+      if (this.elements.btnToggleCoverLyrics) {
+        this.elements.btnToggleCoverLyrics.title = isLyrics ? 'Switch to Cover' : 'Switch to Lyrics';
       }
 
-      if (this.elements.tabBtnLyrics) {
-        this.elements.tabBtnLyrics.className = isLyrics
-          ? 'px-3 py-1 rounded-lg text-xs font-semibold transition bg-white dark:bg-[#252b38] text-jet-black dark:text-[#f3f4f6] shadow-sm flex items-center gap-1.5'
-          : 'px-3 py-1 rounded-lg text-xs font-medium transition text-stone-brown dark:text-[#9aa4b2] hover:text-black dark:hover:text-white flex items-center gap-1.5';
+      if (this.elements.stageMusic) {
+        this.elements.stageMusic.classList.toggle('justify-center', !isLyrics);
+        this.elements.stageMusic.classList.toggle('justify-between', isLyrics);
       }
 
       if (this.elements.coverContainer) {
@@ -603,6 +574,10 @@ Field rules for "lines":
 
       if (this.elements.lyricsContainer) {
         this.elements.lyricsContainer.classList.toggle('hidden', !isLyrics);
+      }
+
+      if (this.elements.layersDropdown) {
+        this.elements.layersDropdown.classList.add('hidden');
       }
 
       if (window.lucide) {
@@ -834,7 +809,7 @@ Field rules for "lines":
             videoId: videoId || null,
             lang: cmd.lang || null,
             synced: lrcLines.length > 0,
-            source: cmd.source ? `Gemini AI (${cmd.source})` : 'Gemini AI',
+            source: cmd.source || 'Auto',
             trackName: cmd.title || trackTitle,
             artistName: cmd.artist || artistName,
             lines,
@@ -1001,17 +976,14 @@ Field rules for "lines":
       if (activeEngine === 'gemini' && !geminiKey) {
         this.setLoading(false);
         this.renderEmpty(
-          'Gemini API Key Needed',
-          'Add your Gemini API key in Settings to use Gemini AI lyrics (or switch to Standard).',
+          'API Key Needed',
+          'Add your API key in Settings to use Auto lyrics (or switch to YouTube).',
           true
         );
         return;
       }
 
-      this.setLoading(
-        true,
-        activeEngine === 'gemini' ? 'Searching & translating via Gemini AI...' : 'Fetching lyrics...'
-      );
+      this.setLoading(true, 'Fetching lyrics...');
 
       try {
         // 2. Offline IndexedDB Cache Check
@@ -1041,7 +1013,6 @@ Field rules for "lines":
           const hfJson = await this.fetchHFCachedLyrics(repo, state.token, hfFileName);
           if (reqId !== this._activeRequestId) return;
           if (hfJson) {
-            hfJson.source = hfJson.source ? `${hfJson.source} (HF)` : 'Hugging Face';
             this.cache.set(cacheKey, hfJson);
             if (window.Trove.utils?.saveLyricsToIDB) {
               window.Trove.utils.saveLyricsToIDB(cacheKey, hfJson);
@@ -1226,17 +1197,13 @@ Field rules for "lines":
       if (this.elements.lyricsEmpty) this.elements.lyricsEmpty.classList.add('hidden');
       if (this.elements.lyricsLoading) this.elements.lyricsLoading.classList.add('hidden');
 
-      if (this.elements.lyricsSourceBadge) {
-        this.elements.lyricsSourceBadge.innerText = data.source || 'Lyrics';
-      }
-
       const lines = this.buildRenderableLines(data);
       const hasMultiLayer = lines.some(l => Boolean(l.roman || l.meaning));
       const hasSynced = lines.some(l => l.timeSec !== null && Number.isFinite(l.timeSec));
       this.hasSyncedLines = hasSynced;
 
-      if (this.elements.layerToggles) {
-        this.elements.layerToggles.classList.toggle('hidden', !hasMultiLayer);
+      if (this.elements.layersDropdownContainer) {
+        this.elements.layersDropdownContainer.classList.toggle('hidden', !hasMultiLayer);
       }
       this.updateLayerToggleUI();
       this.updateSyncOffsetUI();
@@ -1359,8 +1326,10 @@ Field rules for "lines":
 
       if (this.elements.lyricsContent) this.elements.lyricsContent.classList.add('hidden');
       if (this.elements.lyricsLoading) this.elements.lyricsLoading.classList.add('hidden');
-      if (this.elements.layerToggles) this.elements.layerToggles.classList.add('hidden');
-      if (this.elements.lyricsSyncBar) this.elements.lyricsSyncBar.classList.add('hidden');
+      if (this.elements.layersDropdownContainer) this.elements.layersDropdownContainer.classList.add('hidden');
+      if (this.elements.layersDropdown) this.elements.layersDropdown.classList.add('hidden');
+      if (this.elements.lyricsSyncAdjust) this.elements.lyricsSyncAdjust.classList.add('hidden');
+      if (this.elements.btnTapSync) this.elements.btnTapSync.classList.add('hidden');
 
       if (this.elements.lyricsEmpty) {
         this.elements.lyricsEmpty.classList.remove('hidden');
@@ -1371,10 +1340,6 @@ Field rules for "lines":
 
       if (this.elements.btnOpenSettings) {
         this.elements.btnOpenSettings.classList.toggle('hidden', !showSettingsBtn);
-      }
-
-      if (this.elements.lyricsSourceBadge) {
-        this.elements.lyricsSourceBadge.innerText = 'Lyrics';
       }
     },
 

@@ -503,25 +503,13 @@
     </div>
 
     <!-- Center Stage: Music Vinyl Visualizer OR Video Screen -->
-    <div class="flex-1 max-w-4xl w-full mx-auto px-4 md:px-6 flex flex-col items-center justify-center min-h-0 overflow-hidden">
+    <div class="flex-1 max-w-4xl w-full mx-auto px-3 sm:px-4 md:px-6 flex flex-col items-center justify-center min-h-0 overflow-hidden">
       
-      <!-- Music Stage (When playing audio) - Direct Album Cover Card OR Full Scrollable Lyrics -->
-      <div id="stage-music" class="flex flex-col items-center justify-center text-center gap-2.5 sm:gap-3 max-w-xl w-full my-auto px-4">
-        
-        <!-- Tab Switcher (Cover vs Lyrics) - Just above the thumbnail -->
-        <div id="player-tab-switcher" class="inline-flex items-center p-0.5 sm:p-1 bg-almond-cream/40 dark:bg-[#181c25] rounded-xl border border-almond-cream/80 dark:border-[#282e3b] text-xs font-medium select-none shadow-xs">
-          <button id="tab-btn-cover" type="button" class="px-3 py-1 rounded-lg text-xs font-semibold transition bg-white dark:bg-[#252b38] text-jet-black dark:text-[#f3f4f6] shadow-sm flex items-center gap-1.5" title="Show Album Art">
-            <i data-lucide="disc" class="w-3.5 h-3.5 text-stone-brown dark:text-[#c6ac8f]"></i>
-            <span>Cover</span>
-          </button>
-          <button id="tab-btn-lyrics" type="button" class="px-3 py-1 rounded-lg text-xs font-medium transition text-stone-brown dark:text-[#9aa4b2] hover:text-black dark:hover:text-white flex items-center gap-1.5" title="Show Song Lyrics">
-            <i data-lucide="mic-2" class="w-3.5 h-3.5 text-stone-brown dark:text-[#c6ac8f]"></i>
-            <span>Lyrics</span>
-          </button>
-        </div>
+      <!-- Music Stage (When playing audio) - Cover Card OR Full-Height Scrollable Lyrics -->
+      <div id="stage-music" class="flex flex-col items-center justify-center text-center gap-2 sm:gap-2.5 max-w-xl w-full h-full min-h-0 py-1 px-1 sm:px-4">
 
         <!-- Cover Art View (Visible by default) -->
-        <div id="expanded-cover-art" class="relative group flex items-center justify-center w-full max-w-full h-64 sm:h-80 max-h-[38vh] sm:max-h-[42vh] select-none">
+        <div id="expanded-cover-art" class="relative group flex items-center justify-center w-full max-w-full h-60 sm:h-76 max-h-[38vh] sm:max-h-[42vh] my-auto select-none">
           <img id="expanded-cover-img" class="max-w-full max-h-full w-auto h-auto object-contain rounded-2xl shadow-2xl hidden select-none" alt="Album Art">
           <div id="expanded-cover-fallback" class="w-52 h-52 sm:w-60 sm:h-60 rounded-2xl border border-almond-cream/40 dark:border-[#2b3240] bg-almond-cream/20 dark:bg-[#15181f] flex flex-col items-center justify-center text-stone-brown/60 dark:text-[#758092] gap-3 p-6 select-none shadow-xl">
             <i data-lucide="music" id="expanded-cover-icon" class="w-14 h-14 sm:w-16 sm:h-16"></i>
@@ -549,30 +537,48 @@
           </div>
         </div>
 
-        <!-- Lyrics View (Direct on background - no bordered box, matching cover art dimensions to prevent layout shift) -->
-        <div id="expanded-lyrics-container" class="relative w-full max-w-full h-64 sm:h-80 max-h-[38vh] sm:max-h-[42vh] flex flex-col items-center justify-center select-text overflow-hidden hidden">
-          <!-- Top Lyrics Controls Bar (Engine Switch, Script/Meaning Toggles, Copy/Refresh) -->
-          <div class="w-full px-2 pb-1.5 flex items-center justify-between gap-2 z-20 shrink-0 select-none">
+        <!-- Lyrics View (Expands to fill all remaining center height) -->
+        <div id="expanded-lyrics-container" class="relative w-full flex-1 min-h-0 flex flex-col items-center select-text overflow-hidden hidden">
+          <!-- Top Lyrics Controls Bar -->
+          <div class="w-full px-1 sm:px-2 pb-1.5 flex flex-wrap items-center justify-between gap-1.5 z-30 shrink-0 select-none">
             <div class="flex items-center gap-1.5 min-w-0">
-              <!-- Engine Switch Pill: Standard vs Gemini AI -->
-              <div id="lyrics-engine-switch" class="inline-flex items-center p-0.5 rounded-lg bg-almond-cream/50 dark:bg-[#181c25] border border-almond-cream/80 dark:border-[#282e3b] text-[10px] font-semibold shadow-xs shrink-0" role="group" aria-label="Lyrics Engine">
-                <button id="btn-lyrics-mode-standard" type="button" class="px-2 py-0.5 rounded-md transition cursor-pointer bg-white dark:bg-[#252b38] text-jet-black dark:text-[#f3f4f6] shadow-xs" title="Standard Lyrics (YouTube Music + LRCLIB)">Standard</button>
-                <button id="btn-lyrics-mode-gemini" type="button" class="px-2 py-0.5 rounded-md transition cursor-pointer text-stone-brown dark:text-[#9aa4b2] hover:text-black dark:hover:text-white flex items-center gap-1" title="Gemini AI Lyrics (Original + Romanized + Meaning)">
-                  <i data-lucide="sparkles" class="w-2.5 h-2.5 text-amber-600 dark:text-[#c6ac8f]"></i>
-                  <span>Gemini</span>
-                </button>
-              </div>
+              <!-- Single Engine Toggle Button: YouTube / Auto -->
+              <button id="btn-lyrics-engine-toggle" type="button" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-almond-cream/55 dark:bg-[#181c25] border border-almond-cream/90 dark:border-[#2b3240] text-[11px] font-semibold text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream dark:hover:bg-[#232836] transition cursor-pointer shadow-xs shrink-0" title="Switch Lyrics Mode (YouTube / Auto)">
+                <span id="lyrics-engine-label">YouTube</span>
+              </button>
 
-              <!-- Quick Display Toggles (Shown when Romanized / Meaning layers exist) -->
-              <div id="lyrics-layer-toggles" class="hidden inline-flex items-center gap-1 shrink-0">
-                <button id="btn-toggle-orig" type="button" class="px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold border transition cursor-pointer" title="Toggle Original Script Lyrics">Orig</button>
-                <button id="btn-toggle-roman" type="button" class="px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold border transition cursor-pointer" title="Toggle Romanized Transliteration">Aa</button>
-                <button id="btn-toggle-meaning" type="button" class="px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold border transition cursor-pointer" title="Toggle Line-by-Line English Meaning">Mean</button>
+              <!-- Tick-Based Layers Dropdown (Shown when Romanized / Meaning layers exist) -->
+              <div id="lyrics-layers-dropdown-container" class="relative hidden shrink-0">
+                <button id="btn-lyrics-layers-menu" type="button" class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-almond-cream/55 dark:bg-[#181c25] border border-almond-cream/90 dark:border-[#2b3240] text-[11px] font-medium text-stone-brown dark:text-[#c6ac8f] hover:text-black dark:hover:text-white hover:bg-almond-cream dark:hover:bg-[#232836] transition cursor-pointer shadow-xs" title="Select Visible Lyrics Layers">
+                  <span>Layers</span>
+                  <i data-lucide="chevron-down" class="w-3 h-3"></i>
+                </button>
+                <div id="lyrics-layers-dropdown" class="hidden absolute left-0 top-full mt-1.5 w-44 bg-white dark:bg-[#191d26] border border-almond-cream dark:border-[#2b3240] rounded-xl shadow-xl z-50 py-1 text-left">
+                  <button type="button" class="lyrics-layer-option w-full px-3 py-1.5 text-xs text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#222734] flex items-center justify-between transition cursor-pointer" data-layer="orig">
+                    <span>Original</span>
+                    <i data-lucide="check" class="w-3.5 h-3.5 layer-check-icon text-jet-black dark:text-[#c6ac8f]"></i>
+                  </button>
+                  <button type="button" class="lyrics-layer-option w-full px-3 py-1.5 text-xs text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#222734] flex items-center justify-between transition cursor-pointer" data-layer="roman">
+                    <span>Romanized</span>
+                    <i data-lucide="check" class="w-3.5 h-3.5 layer-check-icon text-jet-black dark:text-[#c6ac8f]"></i>
+                  </button>
+                  <button type="button" class="lyrics-layer-option w-full px-3 py-1.5 text-xs text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#222734] flex items-center justify-between transition cursor-pointer" data-layer="meaning">
+                    <span>Meaning</span>
+                    <i data-lucide="check" class="w-3.5 h-3.5 layer-check-icon text-jet-black dark:text-[#c6ac8f]"></i>
+                  </button>
+                </div>
               </div>
             </div>
 
-            <div class="flex items-center gap-1 text-stone-brown/70 dark:text-[#8b95a5] shrink-0">
-              <span id="lyrics-source-badge" class="hidden sm:inline-block text-[10px] font-mono text-stone-brown/60 dark:text-[#758092] max-w-[120px] truncate mr-1">Lyrics</span>
+            <div class="flex items-center gap-0.5 sm:gap-1 text-stone-brown/75 dark:text-[#8b95a5] shrink-0">
+              <!-- Simple -0.5s / +0.5s Sync Offset Labels -->
+              <div id="lyrics-sync-adjust" class="hidden inline-flex items-center gap-1 mr-0.5 text-[11px] font-mono font-semibold">
+                <button id="btn-lyrics-offset-minus-half" type="button" class="px-1.5 py-0.5 rounded-md bg-almond-cream/45 dark:bg-[#181c25] border border-almond-cream/80 dark:border-[#2b3240] text-stone-brown dark:text-[#c6ac8f] hover:text-black dark:hover:text-white transition cursor-pointer" title="Advance lyrics by 0.5s">-0.5s</button>
+                <button id="btn-lyrics-offset-plus-half" type="button" class="px-1.5 py-0.5 rounded-md bg-almond-cream/45 dark:bg-[#181c25] border border-almond-cream/80 dark:border-[#2b3240] text-stone-brown dark:text-[#c6ac8f] hover:text-black dark:hover:text-white transition cursor-pointer" title="Delay lyrics by 0.5s">+0.5s</button>
+              </div>
+              <button id="btn-lyrics-tap-sync" type="button" class="hidden p-1.5 rounded-lg hover:text-black dark:hover:text-white hover:bg-almond-cream/40 dark:hover:bg-[#202532] transition cursor-pointer" title="Sync to current playing line">
+                <i data-lucide="crosshair" class="w-3.5 h-3.5"></i>
+              </button>
               <button id="btn-copy-lyrics" type="button" class="p-1.5 rounded-lg hover:text-black dark:hover:text-white hover:bg-almond-cream/40 dark:hover:bg-[#202532] transition cursor-pointer" title="Copy Lyrics to Clipboard">
                 <i data-lucide="copy" class="w-3.5 h-3.5"></i>
               </button>
@@ -582,27 +588,8 @@
             </div>
           </div>
 
-          <!-- Compact Sync Offset Bar (Shown when lyrics have timestamps; persisted per track) -->
-          <div id="lyrics-sync-bar" class="hidden w-full px-2 pb-1 flex flex-wrap items-center justify-center gap-1.5 z-20 shrink-0 select-none">
-            <div class="inline-flex items-center gap-0.5 sm:gap-1 px-1.5 sm:px-2 py-0.5 rounded-full bg-almond-cream/40 dark:bg-[#181c25] border border-almond-cream/80 dark:border-[#282e3b] text-[10px] font-mono text-stone-brown dark:text-[#9aa4b2]">
-              <i data-lucide="clock" class="w-3 h-3 text-stone-brown/70 dark:text-[#8b95a5] hidden sm:inline"></i>
-              <button id="btn-lyrics-offset-minus-1" type="button" class="px-1 sm:px-1.5 py-0.5 rounded hover:bg-white dark:hover:bg-[#252b38] hover:text-black dark:hover:text-white transition cursor-pointer" title="Advance lyrics by 1.0s">-1s</button>
-              <button id="btn-lyrics-offset-minus-half" type="button" class="px-1 sm:px-1.5 py-0.5 rounded hover:bg-white dark:hover:bg-[#252b38] hover:text-black dark:hover:text-white transition cursor-pointer" title="Advance lyrics by 0.5s">-0.5s</button>
-              <button id="btn-lyrics-offset-val" type="button" class="px-1.5 sm:px-2 py-0.5 rounded bg-white/80 dark:bg-[#222734] text-jet-black dark:text-[#f3f4f6] font-bold min-w-[44px] text-center hover:ring-1 hover:ring-jet-black/25 dark:hover:ring-[#c6ac8f]/40 transition cursor-pointer" title="Tap to set exact sync offset in seconds (+ delays, - advances)">0.0s</button>
-              <button id="btn-lyrics-offset-plus-half" type="button" class="px-1 sm:px-1.5 py-0.5 rounded hover:bg-white dark:hover:bg-[#252b38] hover:text-black dark:hover:text-white transition cursor-pointer" title="Delay lyrics by 0.5s">+0.5s</button>
-              <button id="btn-lyrics-offset-plus-1" type="button" class="px-1 sm:px-1.5 py-0.5 rounded hover:bg-white dark:hover:bg-[#252b38] hover:text-black dark:hover:text-white transition cursor-pointer" title="Delay lyrics by 1.0s">+1s</button>
-              <button id="btn-lyrics-offset-reset" type="button" class="hidden p-0.5 rounded hover:bg-white dark:hover:bg-[#252b38] text-stone-brown/70 hover:text-rose-500 dark:hover:text-rose-400 transition cursor-pointer" title="Reset sync offset to 0.0s">
-                <i data-lucide="rotate-ccw" class="w-3 h-3"></i>
-              </button>
-            </div>
-            <button id="btn-lyrics-tap-sync" type="button" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-almond-cream/80 dark:border-[#282e3b] bg-almond-cream/40 dark:bg-[#181c25] text-[10px] font-mono font-semibold text-stone-brown dark:text-[#c6ac8f] hover:text-black dark:hover:text-white hover:bg-white dark:hover:bg-[#252b38] transition cursor-pointer" title="Tap, then tap the lyric line currently playing to auto-sync">
-              <i data-lucide="crosshair" class="w-3 h-3"></i>
-              <span id="btn-lyrics-tap-sync-label">Sync Here</span>
-            </button>
-          </div>
-
-          <!-- Scrollable Lyrics Body (Directly on background with smooth edge fade) -->
-          <div id="lyrics-scroll-body" class="w-full flex-1 min-h-0 overflow-y-auto px-3 sm:px-4 py-4 text-center font-sans focus:outline-none no-scrollbar lyrics-fade-mask scroll-smooth">
+          <!-- Scrollable Lyrics Body (Fills all remaining height) -->
+          <div id="lyrics-scroll-body" class="w-full flex-1 min-h-0 overflow-y-auto px-2 sm:px-4 py-3 text-center font-sans focus:outline-none no-scrollbar lyrics-fade-mask scroll-smooth">
             <!-- Loading State -->
             <div id="lyrics-loading" class="h-full flex flex-col items-center justify-center gap-2.5 text-stone-brown/60 dark:text-[#8b95a5] py-8">
               <i data-lucide="loader-2" class="w-6 h-6 animate-spin text-stone-brown dark:text-[#c6ac8f]"></i>
@@ -620,14 +607,22 @@
             </div>
 
             <!-- Lyrics Content (Plain or Synced Multi-Layer Lines) -->
-            <div id="lyrics-content" class="py-4 px-1 sm:px-2 text-sm sm:text-base leading-relaxed text-black/90 dark:text-[#f3f4f6] font-medium hidden select-text">
+            <div id="lyrics-content" class="py-3 px-1 sm:px-2 text-sm sm:text-base leading-relaxed text-black/90 dark:text-[#f3f4f6] font-medium hidden select-text">
             </div>
           </div>
         </div>
         
-        <div class="w-full px-4">
+        <div class="w-full px-3 shrink-0">
           <h2 id="expanded-track-title" class="text-lg sm:text-xl md:text-2xl font-bold text-black dark:text-[#f3f4f6] truncate">--</h2>
           <p id="expanded-track-meta" class="text-xs font-mono text-stone-brown/70 dark:text-[#9aa4b2] mt-0.5">--</p>
+        </div>
+
+        <!-- Single Cover / Lyrics Toggle Button (Lower edge of center block, above progress bar) -->
+        <div id="player-tab-switcher" class="shrink-0 pt-0.5 pb-1 select-none">
+          <button id="btn-toggle-cover-lyrics" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-almond-cream/50 dark:bg-[#181c25] border border-almond-cream/90 dark:border-[#282e3b] text-xs font-semibold text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream dark:hover:bg-[#232836] transition shadow-xs cursor-pointer" title="Switch between Cover and Lyrics">
+            <i data-lucide="disc" id="btn-toggle-cover-lyrics-icon" class="w-3.5 h-3.5 text-stone-brown dark:text-[#c6ac8f]"></i>
+            <span id="btn-toggle-cover-lyrics-label">Cover</span>
+          </button>
         </div>
       </div>
 
@@ -1751,13 +1746,13 @@
           <!-- Engine Toggle Switch -->
           <div class="grid grid-cols-2 gap-2 p-1 rounded-xl border border-almond-cream/80 dark:border-[#2b3240] bg-almond-cream/25 dark:bg-[#181c25]">
             <button type="button" id="settings-lyrics-engine-standard" class="px-3 py-2 rounded-lg text-xs font-semibold transition flex flex-col items-start text-left cursor-pointer bg-white dark:bg-[#252b38] text-jet-black dark:text-[#f3f4f6] shadow-xs">
-              <span>Standard</span>
+              <span>YouTube</span>
               <span class="text-[10px] font-normal text-stone-brown/70 dark:text-[#8b95a5]">YouTube Music + LRCLIB</span>
             </button>
             <button type="button" id="settings-lyrics-engine-gemini" class="px-3 py-2 rounded-lg text-xs font-semibold transition flex flex-col items-start text-left cursor-pointer text-stone-brown dark:text-[#9aa4b2] hover:text-black dark:hover:text-white">
               <span class="flex items-center gap-1.5">
                 <i data-lucide="sparkles" class="w-3.5 h-3.5 text-amber-600 dark:text-[#c6ac8f]"></i>
-                <span>Gemini AI</span>
+                <span>Auto</span>
               </span>
               <span class="text-[10px] font-normal text-stone-brown/70 dark:text-[#8b95a5]">Dual script + line meaning + sync</span>
             </button>
