@@ -606,9 +606,27 @@
               lyricsStore.createIndex('cachedAt', 'cachedAt', { unique: false });
             }
           };
-          request.onsuccess = () => resolve(request.result);
-          request.onerror = () => resolve(null);
+          request.onsuccess = () => {
+            const db = request.result;
+            db.onclose = () => {
+              idbPromise = null;
+            };
+            db.onversionchange = () => {
+              idbPromise = null;
+              try { db.close(); } catch (_) {}
+            };
+            resolve(db);
+          };
+          request.onerror = () => {
+            idbPromise = null;
+            resolve(null);
+          };
+          request.onblocked = () => {
+            idbPromise = null;
+            resolve(null);
+          };
         } catch (e) {
+          idbPromise = null;
           resolve(null);
         }
       });
@@ -616,137 +634,113 @@
     return idbPromise;
   }
 
-  async function saveThumbnailBlobToIDB(path, blob) {
-    try {
-      const db = await getIDB();
-      if (!db) return;
-      const tx = db.transaction(IDB_STORE_THUMBS, 'readwrite');
-      const store = tx.objectStore(IDB_STORE_THUMBS);
-      store.put({ path, blob, cachedAt: Date.now() });
+  function isIDBClosingError(err) {
+    if (!err) return false;
+    const name = String(err.name || '');
+    const msg = String(err.message || '');
+    return name === 'InvalidStateError' || /closing|closed/i.test(msg);
+  }
 
-      const getAllReq = store.index('cachedAt').getAll();
-      getAllReq.onsuccess = () => {
-        const records = getAllReq.result;
-        if (records && records.length > MAX_THUMB_CACHE) {
-          records.sort((a, b) => (a.cachedAt || 0) - (b.cachedAt || 0));
-          const excess = records.length - MAX_THUMB_CACHE;
-          const deleteTx = db.transaction(IDB_STORE_THUMBS, 'readwrite');
-          const deleteStore = deleteTx.objectStore(IDB_STORE_THUMBS);
-          for (let i = 0; i < excess; i++) {
-            deleteStore.delete(records[i].path);
+  async function withIDBStore(storeName, mode, runner, fallbackValue) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const db = await getIDB();
+      if (!db) return fallbackValue;
+
+      try {
+        const result = await new Promise((resolve, reject) => {
+          let tx;
+          try {
+            tx = db.transaction(storeName, mode);
+          } catch (txErr) {
+            reject(txErr);
+            return;
           }
+          const store = tx.objectStore(storeName);
+          runner(store, tx, resolve, reject);
+        });
+        return result;
+      } catch (err) {
+        if (attempt === 0 && isIDBClosingError(err)) {
+          idbPromise = null;
+          continue;
         }
-      };
-    } catch (e) {
-      console.warn('Could not save thumbnail blob to IndexedDB:', e);
+        return fallbackValue;
+      }
     }
+    return fallbackValue;
   }
 
-  async function getThumbnailBlobFromIDB(path) {
-    try {
-      const db = await getIDB();
-      if (!db) return null;
-      return new Promise((resolve) => {
-        const tx = db.transaction(IDB_STORE_THUMBS, 'readonly');
-        const store = tx.objectStore(IDB_STORE_THUMBS);
-        const req = store.get(path);
-        req.onsuccess = () => resolve(req.result ? req.result.blob : null);
-        req.onerror = () => resolve(null);
-      });
-    } catch (e) {
-      return null;
-    }
+  function idbGetField(storeName, key, extract, fallbackValue) {
+    return withIDBStore(storeName, 'readonly', (store, _tx, resolve) => {
+      const req = store.get(key);
+      req.onsuccess = () => resolve(req.result ? extract(req.result) : fallbackValue);
+      req.onerror = () => resolve(fallbackValue);
+    }, fallbackValue);
   }
 
-  async function saveMediaToIDB(path, blob) {
-    try {
-      const db = await getIDB();
-      if (!db) return;
-      const tx = db.transaction(IDB_STORE_MEDIA, 'readwrite');
-      const store = tx.objectStore(IDB_STORE_MEDIA);
-      store.put({ path, blob, cachedAt: Date.now() });
+  function idbClearStore(storeName) {
+    return withIDBStore(storeName, 'readwrite', (store, _tx, resolve) => {
+      const req = store.clear();
+      req.onsuccess = () => resolve(true);
+      req.onerror = () => resolve(false);
+    }, false);
+  }
 
-      const maxLimit = getDeviceMaxMediaCache();
-      const getAllReq = store.index('cachedAt').getAll();
-      getAllReq.onsuccess = () => {
-        const records = getAllReq.result;
-        if (records && records.length > maxLimit) {
-          records.sort((a, b) => (a.cachedAt || 0) - (b.cachedAt || 0));
-          const excess = records.length - maxLimit;
-          const deleteTx = db.transaction(IDB_STORE_MEDIA, 'readwrite');
-          const deleteStore = deleteTx.objectStore(IDB_STORE_MEDIA);
-          for (let i = 0; i < excess; i++) {
-            deleteStore.delete(records[i].path);
+  async function saveBlobWithLRU(storeName, path, blob, maxLimit) {
+    try {
+      await withIDBStore(storeName, 'readwrite', (store, tx, resolve) => {
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+        tx.onabort = () => resolve(false);
+        store.put({ path, blob, cachedAt: Date.now() });
+
+        const getAllReq = store.index('cachedAt').getAll();
+        getAllReq.onsuccess = () => {
+          const records = getAllReq.result;
+          if (records && records.length > maxLimit) {
+            records.sort((a, b) => (a.cachedAt || 0) - (b.cachedAt || 0));
+            const excess = records.length - maxLimit;
+            for (let i = 0; i < excess; i++) {
+              store.delete(records[i].path);
+            }
           }
-        }
-      };
+        };
+      }, false);
     } catch (e) {
-      console.warn('IDB write failed:', e);
+      console.warn(`Could not save to IndexedDB (${storeName}):`, e);
     }
   }
 
-  async function getMediaFromIDB(path) {
-    try {
-      const db = await getIDB();
-      if (!db) return null;
-      return new Promise((resolve) => {
-        const tx = db.transaction(IDB_STORE_MEDIA, 'readonly');
-        const store = tx.objectStore(IDB_STORE_MEDIA);
-        const req = store.get(path);
-        req.onsuccess = () => resolve(req.result ? req.result.blob : null);
-        req.onerror = () => resolve(null);
-      });
-    } catch (e) {
-      return null;
-    }
+  function saveThumbnailBlobToIDB(path, blob) {
+    return saveBlobWithLRU(IDB_STORE_THUMBS, path, blob, MAX_THUMB_CACHE);
   }
 
-  async function getAllDownloadedMediaPaths() {
-    try {
-      const db = await getIDB();
-      if (!db) return [];
-      return new Promise((resolve) => {
-        const tx = db.transaction(IDB_STORE_MEDIA, 'readonly');
-        const store = tx.objectStore(IDB_STORE_MEDIA);
-        const req = store.getAllKeys();
-        req.onsuccess = () => resolve(req.result || []);
-        req.onerror = () => resolve([]);
-      });
-    } catch (e) {
-      return [];
-    }
+  function getThumbnailBlobFromIDB(path) {
+    return idbGetField(IDB_STORE_THUMBS, path, r => r.blob, null);
   }
 
-  async function clearMediaIDB() {
-    try {
-      const db = await getIDB();
-      if (!db) return false;
-      return new Promise((resolve) => {
-        const tx = db.transaction(IDB_STORE_MEDIA, 'readwrite');
-        const store = tx.objectStore(IDB_STORE_MEDIA);
-        const req = store.clear();
-        req.onsuccess = () => resolve(true);
-        req.onerror = () => resolve(false);
-      });
-    } catch (e) {
-      return false;
-    }
+  function saveMediaToIDB(path, blob) {
+    return saveBlobWithLRU(IDB_STORE_MEDIA, path, blob, getDeviceMaxMediaCache());
   }
 
-  async function clearThumbsIDB() {
-    try {
-      const db = await getIDB();
-      if (!db) return false;
-      return new Promise((resolve) => {
-        const tx = db.transaction(IDB_STORE_THUMBS, 'readwrite');
-        const store = tx.objectStore(IDB_STORE_THUMBS);
-        const req = store.clear();
-        req.onsuccess = () => resolve(true);
-        req.onerror = () => resolve(false);
-      });
-    } catch (e) {
-      return false;
-    }
+  function getMediaFromIDB(path) {
+    return idbGetField(IDB_STORE_MEDIA, path, r => r.blob, null);
+  }
+
+  function getAllDownloadedMediaPaths() {
+    return withIDBStore(IDB_STORE_MEDIA, 'readonly', (store, _tx, resolve) => {
+      const req = store.getAllKeys();
+      req.onsuccess = () => resolve(req.result || []);
+      req.onerror = () => resolve([]);
+    }, []);
+  }
+
+  function clearMediaIDB() {
+    return idbClearStore(IDB_STORE_MEDIA);
+  }
+
+  function clearThumbsIDB() {
+    return idbClearStore(IDB_STORE_THUMBS);
   }
 
   // =========================================================================
@@ -755,47 +749,24 @@
   async function saveLyricsToIDB(path, data) {
     if (!path || !data) return;
     try {
-      const db = await getIDB();
-      if (!db) return;
-      const tx = db.transaction(IDB_STORE_LYRICS, 'readwrite');
-      const store = tx.objectStore(IDB_STORE_LYRICS);
-      store.put({ path, data, cachedAt: Date.now() });
+      await withIDBStore(IDB_STORE_LYRICS, 'readwrite', (store, tx, resolve) => {
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+        tx.onabort = () => resolve(false);
+        store.put({ path, data, cachedAt: Date.now() });
+      }, false);
     } catch (e) {
       console.warn('IDB lyrics write failed:', e);
     }
   }
 
-  async function getLyricsFromIDB(path) {
-    if (!path) return null;
-    try {
-      const db = await getIDB();
-      if (!db) return null;
-      return new Promise((resolve) => {
-        const tx = db.transaction(IDB_STORE_LYRICS, 'readonly');
-        const store = tx.objectStore(IDB_STORE_LYRICS);
-        const req = store.get(path);
-        req.onsuccess = () => resolve(req.result ? req.result.data : null);
-        req.onerror = () => resolve(null);
-      });
-    } catch (e) {
-      return null;
-    }
+  function getLyricsFromIDB(path) {
+    if (!path) return Promise.resolve(null);
+    return idbGetField(IDB_STORE_LYRICS, path, r => r.data, null);
   }
 
-  async function clearLyricsIDB() {
-    try {
-      const db = await getIDB();
-      if (!db) return false;
-      return new Promise((resolve) => {
-        const tx = db.transaction(IDB_STORE_LYRICS, 'readwrite');
-        const store = tx.objectStore(IDB_STORE_LYRICS);
-        const req = store.clear();
-        req.onsuccess = () => resolve(true);
-        req.onerror = () => resolve(false);
-      });
-    } catch (e) {
-      return false;
-    }
+  function clearLyricsIDB() {
+    return idbClearStore(IDB_STORE_LYRICS);
   }
 
   // =========================================================================

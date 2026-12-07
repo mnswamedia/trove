@@ -346,12 +346,14 @@
         return this.thumbnailCache.get(item.path);
       }
 
-      const idbBlob = await getThumbnailBlobFromIDB(item.path);
-      if (idbBlob) {
-        const thumbUrl = URL.createObjectURL(idbBlob);
-        this.thumbnailCache.set(item.path, thumbUrl);
-        return thumbUrl;
-      }
+      try {
+        const idbBlob = await getThumbnailBlobFromIDB(item.path);
+        if (idbBlob) {
+          const thumbUrl = URL.createObjectURL(idbBlob);
+          this.thumbnailCache.set(item.path, thumbUrl);
+          return thumbUrl;
+        }
+      } catch (_) {}
 
       // 1. Try dedicated cover in covers/ folder (Fastest, ~30KB)
       try {
@@ -379,12 +381,14 @@
         return this.thumbnailCache.get(item.path);
       }
 
-      const idbBlob = await getThumbnailBlobFromIDB(item.path);
-      if (idbBlob) {
-        const thumbUrl = URL.createObjectURL(idbBlob);
-        this.thumbnailCache.set(item.path, thumbUrl);
-        return thumbUrl;
-      }
+      try {
+        const idbBlob = await getThumbnailBlobFromIDB(item.path);
+        if (idbBlob) {
+          const thumbUrl = URL.createObjectURL(idbBlob);
+          this.thumbnailCache.set(item.path, thumbUrl);
+          return thumbUrl;
+        }
+      } catch (_) {}
 
       // Check dedicated covers first before parsing large blob
       try {
