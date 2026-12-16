@@ -140,6 +140,94 @@ async function batchExecute(db, statements, chunkSize = 40) {
   }
 }
 
+const VIDEO_EXTS = new Set(["mp4", "mkv", "webm", "avi", "mov", "flv", "wmv", "m4v", "ts"]);
+
+function toPlaylistTrackItem(entry) {
+  if (!entry || typeof entry !== "object") return null;
+  const cleanPath = String(entry.path || entry.filename || "").replace(/^\/+|\/+$/g, "").trim();
+  if (!cleanPath) return null;
+  const name = cleanPath.split("/").pop();
+  const extMatch = name.match(/\.([a-zA-Z0-9]+)$/);
+  const ext = String(entry.format || (extMatch ? extMatch[1] : "")).toLowerCase();
+  const isVideo = VIDEO_EXTS.has(ext);
+  const ingestedAtRaw = Number(entry.ingested_at || 0);
+  const ingestedAt = ingestedAtRaw > 0
+    ? (ingestedAtRaw < 1e11 ? Math.floor(ingestedAtRaw * 1000) : Math.floor(ingestedAtRaw))
+    : Date.now();
+
+  return {
+    path: cleanPath,
+    name,
+    parentDir: cleanPath.includes("/") ? cleanPath.split("/").slice(0, -1).join("/") : "",
+    isDir: false,
+    size: Number(entry.size_bytes ?? entry.size ?? 0) || 0,
+    category: isVideo ? "video" : "audio",
+    label: isVideo ? "Video" : "Audio",
+    ext,
+    icon: isVideo ? "video" : "music",
+    ingestedAt,
+    ingestedAtIso: entry.ingested_at_iso || new Date(ingestedAt).toISOString(),
+    artist: String(entry.artist || ""),
+    duration: String(entry.duration || ""),
+    durationSeconds: Number(entry.duration_seconds || 0) || 0,
+    youtubeUrl: String(entry.youtube_url || ""),
+    thumbnailUrl: String(entry.thumbnail_url || ""),
+    tags: Array.isArray(entry.tags) ? entry.tags : [],
+    genre: String(entry.genre || "")
+  };
+}
+
+async function appendEntriesToTargetPlaylist(db, playlistId, fallbackName, entries) {
+  if (!db || !playlistId || !Array.isArray(entries) || entries.length === 0) {
+    return { addedCount: 0, totalCount: 0, playlistName: fallbackName || "" };
+  }
+  if (playlistId === "_queue" || playlistId === "_favorites") {
+    return { addedCount: 0, totalCount: 0, playlistName: fallbackName || "" };
+  }
+
+  const row = await db.prepare(
+    "SELECT id, name, items FROM playlists WHERE id = ?"
+  ).bind(playlistId).first();
+
+  let existingItems = [];
+  let playlistName = fallbackName || "Imported Playlist";
+  if (row) {
+    playlistName = row.name || playlistName;
+    try {
+      const parsed = JSON.parse(row.items || "[]");
+      if (Array.isArray(parsed)) existingItems = parsed;
+    } catch (_) {}
+  }
+
+  const seenPaths = new Set(
+    existingItems
+      .map(it => String(it?.path || it?.name || "").replace(/^\/+|\/+$/g, "").trim())
+      .filter(Boolean)
+  );
+
+  let addedCount = 0;
+  for (const rawEntry of entries) {
+    const track = toPlaylistTrackItem(rawEntry);
+    if (!track || seenPaths.has(track.path)) continue;
+    seenPaths.add(track.path);
+    existingItems.push(track);
+    addedCount++;
+  }
+
+  if (addedCount > 0 || !row) {
+    const now = Date.now();
+    await db.prepare(`
+      INSERT INTO playlists (id, name, items, updated_at)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        items = excluded.items,
+        updated_at = excluded.updated_at
+    `).bind(playlistId, playlistName, JSON.stringify(existingItems), now).run();
+  }
+
+  return { addedCount, totalCount: existingItems.length, playlistName };
+}
+
 async function reconcileRunWithGitHub(run, env, ghToken) {
   if (!run || !ghToken) return run;
   const isActive = run.status === "queued" || run.status === "in_progress";
@@ -348,12 +436,35 @@ export async function handleIngest(request, env, url, { masterAuthenticated = tr
       const runId = "run_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7);
       const now = Date.now();
       const totalTracks = targets.length;
+      let targetPlaylistId = String(body.target_playlist_id || "").trim();
+      let targetPlaylistName = String(body.target_playlist_name || "").trim();
+      if (targetPlaylistId === "_queue" || targetPlaylistId === "_favorites") {
+        targetPlaylistId = "";
+        targetPlaylistName = "";
+      }
+      if (!targetPlaylistId && targetPlaylistName) {
+        targetPlaylistId = "pl_" + now.toString(36) + Math.random().toString(36).slice(2, 6);
+        await env.DB.prepare(`
+          INSERT INTO playlists (id, name, items, updated_at)
+          VALUES (?, ?, '[]', ?)
+          ON CONFLICT(id) DO NOTHING
+        `).bind(targetPlaylistId, targetPlaylistName, now).run();
+      } else if (targetPlaylistId && !targetPlaylistName) {
+        const plRow = await env.DB.prepare(
+          "SELECT name FROM playlists WHERE id = ?"
+        ).bind(targetPlaylistId).first();
+        if (plRow && plRow.name) {
+          targetPlaylistName = plRow.name;
+        }
+      }
+
       const callbackToken = generateCallbackToken();
       const callbackTokenHash = await sha256Hex(callbackToken);
       const initialMeta = JSON.stringify({
         submitted_targets: totalTracks,
         last_telemetry_at: now,
-        callback_token_hash: callbackTokenHash
+        callback_token_hash: callbackTokenHash,
+        ...(targetPlaylistId ? { target_playlist_id: targetPlaylistId, target_playlist_name: targetPlaylistName || "Playlist", playlist_added_count: 0 } : {})
       });
 
       // Auto-close any abandoned runs older than 6 hours (GitHub max job lifetime)
@@ -446,6 +557,8 @@ export async function handleIngest(request, env, url, { masterAuthenticated = tr
         success: true,
         run_id: runId,
         total_tracks: totalTracks,
+        target_playlist_id: targetPlaylistId || null,
+        target_playlist_name: targetPlaylistName || null,
         message: "Workflow dispatched to GitHub Actions successfully"
       }, 200);
 
@@ -951,7 +1064,34 @@ export async function handleIngest(request, env, url, { masterAuthenticated = tr
         }
       }
 
-      return jsonResponse({ success: true, timestamp: now, run_id: activeRunId }, 200);
+      let playlistAppendResult = null;
+      const runMetaForPlaylist = safeParseMeta(nextMetaJson);
+      const targetPlId = String(runMetaForPlaylist.target_playlist_id || "").trim();
+      const targetPlName = String(runMetaForPlaylist.target_playlist_name || "").trim();
+      if (targetPlId && Array.isArray(body.playlist_entries) && body.playlist_entries.length > 0) {
+        playlistAppendResult = await appendEntriesToTargetPlaylist(
+          env.DB,
+          targetPlId,
+          targetPlName,
+          body.playlist_entries
+        );
+        if (playlistAppendResult.addedCount > 0) {
+          const prevAdded = Number(runMetaForPlaylist.playlist_added_count || 0);
+          const refreshedMeta = mergeMeta(nextMetaJson, {
+            playlist_added_count: prevAdded + playlistAppendResult.addedCount
+          });
+          await env.DB.prepare(`
+            UPDATE ingest_runs SET meta_json = ?, updated_at = ? WHERE id = ?
+          `).bind(refreshedMeta, now, activeRunId).run();
+        }
+      }
+
+      return jsonResponse({
+        success: true,
+        timestamp: now,
+        run_id: activeRunId,
+        ...(playlistAppendResult ? { playlist_added_count: playlistAppendResult.addedCount } : {})
+      }, 200);
 
     } catch (err) {
       return jsonResponse({ success: false, error: "Failed to record update: " + err.message }, 500);

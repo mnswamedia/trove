@@ -36,13 +36,43 @@
         statusSubtext: document.getElementById('import-status-subtext'),
         errorMsg: document.getElementById('import-error-msg'),
         startBtn: document.getElementById('start-import-btn'),
+        playlistSelect: document.getElementById('import-playlist-select'),
+        newPlaylistInput: document.getElementById('import-new-playlist-name'),
         mobileNavMenu: document.getElementById('mobile-nav-menu')
       };
 
       this.setupEventListeners();
     },
 
-    open(prefillUrl = '') {
+    populatePlaylistOptions(preselectId = '') {
+      const select = this.elements.playlistSelect;
+      const newInput = this.elements.newPlaylistInput;
+      if (!select) return;
+
+      const list = (window.Trove.playlists?.playlists || []).filter(p => p && p.id && p.id !== '_queue' && p.id !== '_favorites');
+      const escape = (str) => String(str || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' }[c]));
+
+      let html = '<option value="">Vault only (No playlist)</option>';
+      html += '<option value="__new__">+ Create New Playlist...</option>';
+      list.forEach(pl => {
+        const count = Array.isArray(pl.items) ? pl.items.length : 0;
+        html += `<option value="${escape(pl.id)}">${escape(pl.name)} (${count})</option>`;
+      });
+      select.innerHTML = html;
+
+      if (preselectId && list.some(p => p.id === preselectId)) {
+        select.value = preselectId;
+      } else {
+        select.value = '';
+      }
+
+      if (newInput) {
+        newInput.value = '';
+        newInput.classList.toggle('hidden', select.value !== '__new__');
+      }
+    },
+
+    open(prefillUrl = '', options = {}) {
       const state = window.Trove.state || {};
       if (!state.token) {
         if (window.Trove.settings) {
@@ -60,6 +90,8 @@
         this.elements.startBtn.classList.remove('opacity-50', 'opacity-75', 'pointer-events-none');
         this.elements.startBtn.innerHTML = '<i data-lucide="download" class="w-3.5 h-3.5"></i><span>Start Download</span>';
       }
+
+      this.populatePlaylistOptions(options?.targetPlaylistId || '');
 
       if (prefillUrl && this.elements.urlsInput) {
         const cleanFn = window.Trove.utils?.cleanAllInputUrls || cleanAllInputUrls;
@@ -232,7 +264,7 @@
       };
     },
 
-    async dispatchIngest({ targets, format = 'm4a' }) {
+    async dispatchIngest({ targets, format = 'm4a', targetPlaylistId = '', targetPlaylistName = '' }) {
       const state = window.Trove.state || {};
       const ghToken = localStorage.getItem(storage.ghTokenKey) || '';
       if (!ghToken) {
@@ -275,7 +307,9 @@
             owner: owner,
             repo: repoName,
             ref: CONFIG.github?.ref || 'main',
-            workflow: workflowFile
+            workflow: workflowFile,
+            ...(targetPlaylistId ? { target_playlist_id: targetPlaylistId } : {}),
+            ...(targetPlaylistName ? { target_playlist_name: targetPlaylistName } : {})
           })
         });
 
@@ -290,6 +324,9 @@
 
         const resData = await response.json();
         const currentJobId = resData.run_id || resData.job_id;
+        if (resData.target_playlist_id && window.Trove.playlists && typeof window.Trove.playlists.fetchFromD1 === 'function') {
+          window.Trove.playlists.fetchFromD1();
+        }
         if (currentJobId) {
           sessionStorage.setItem('trove_current_run_id', currentJobId);
           sessionStorage.setItem('trove_current_job_id', currentJobId);
@@ -297,8 +334,17 @@
             window.Trove.activity.notifyDispatched(currentJobId);
           }
         }
-        return { success: true, jobId: currentJobId, via: 'worker' };
+        return {
+          success: true,
+          jobId: currentJobId,
+          targetPlaylistId: resData.target_playlist_id || null,
+          targetPlaylistName: resData.target_playlist_name || null,
+          via: 'worker'
+        };
       } else {
+        if (targetPlaylistId || targetPlaylistName) {
+          throw new Error('Adding downloaded songs directly to a playlist requires Cloudflare Worker URL configured in Settings.');
+        }
         // Direct GitHub API
         const dispatchUrl = `https://api.github.com/repos/${owner}/${repoName}/actions/workflows/${workflowFile}/dispatches`;
         const response = await fetch(dispatchUrl, {
@@ -455,6 +501,21 @@
       combinedTargets = cleanFn ? cleanFn(combinedTargets) : combinedTargets;
 
       const selectedFormat = document.querySelector('input[name="import-format"]:checked')?.value || 'm4a';
+      const selectedPlVal = this.elements.playlistSelect ? this.elements.playlistSelect.value : '';
+      let targetPlaylistId = '';
+      let targetPlaylistName = '';
+      if (selectedPlVal === '__new__') {
+        targetPlaylistName = (this.elements.newPlaylistInput?.value || '').trim();
+        if (!targetPlaylistName) {
+          this.showError('Please enter a name for the new playlist.');
+          if (this.elements.newPlaylistInput) this.elements.newPlaylistInput.focus();
+          return;
+        }
+      } else if (selectedPlVal) {
+        targetPlaylistId = selectedPlVal;
+        const foundPl = (window.Trove.playlists?.playlists || []).find(p => p.id === selectedPlVal);
+        targetPlaylistName = foundPl ? foundPl.name : '';
+      }
       const workflowFile = CONFIG.github?.workflowFile || 'ingest.yml';
 
       if (this.elements.errorMsg) this.elements.errorMsg.classList.add('hidden');
@@ -478,10 +539,15 @@
       };
 
       try {
-        await this.dispatchIngest({ targets: combinedTargets, format: selectedFormat });
+        await this.dispatchIngest({
+          targets: combinedTargets,
+          format: selectedFormat,
+          targetPlaylistId,
+          targetPlaylistName
+        });
 
         if (this.elements.statusText) this.elements.statusText.innerText = 'Dispatched successfully!';
-        if (this.elements.statusSubtext) this.elements.statusSubtext.innerText = 'Sent to runner.';
+        if (this.elements.statusSubtext) this.elements.statusSubtext.innerText = targetPlaylistName ? `Sent to runner → "${targetPlaylistName}".` : 'Sent to runner.';
         if (this.elements.startBtn) {
           this.elements.startBtn.innerHTML = '<i data-lucide="check" class="w-3.5 h-3.5 text-emerald-400"></i><span>Dispatched!</span>';
           if (window.lucide) window.lucide.createIcons();
@@ -490,6 +556,11 @@
         setTimeout(() => {
           this.close();
           if (this.elements.urlsInput) this.elements.urlsInput.value = '';
+          if (this.elements.playlistSelect) this.elements.playlistSelect.value = '';
+          if (this.elements.newPlaylistInput) {
+            this.elements.newPlaylistInput.value = '';
+            this.elements.newPlaylistInput.classList.add('hidden');
+          }
           this.clearSelectedFile();
           resetStartBtn();
 
@@ -597,6 +668,16 @@
         this.elements.clearFileBtn.addEventListener('click', (e) => {
           e.stopPropagation();
           this.clearSelectedFile();
+        });
+      }
+
+      if (this.elements.playlistSelect) {
+        this.elements.playlistSelect.addEventListener('change', () => {
+          const isNew = this.elements.playlistSelect.value === '__new__';
+          if (this.elements.newPlaylistInput) {
+            this.elements.newPlaylistInput.classList.toggle('hidden', !isNew);
+            if (isNew) this.elements.newPlaylistInput.focus();
+          }
         });
       }
 

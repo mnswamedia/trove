@@ -113,6 +113,7 @@
         detailMeta: document.getElementById('detail-playlist-meta'),
         detailTrackList: document.getElementById('detail-track-list'),
         btnPlayAllPlaylist: document.getElementById('btn-play-all-playlist'),
+        btnImportToPlaylist: document.getElementById('btn-import-to-playlist'),
         btnDeletePlaylist: document.getElementById('btn-delete-playlist'),
         syncBadge: document.getElementById('playlists-sync-badge'),
 
@@ -260,6 +261,18 @@
           this.renderPlaylists();
         }
       });
+
+      // Subview Import Songs Here
+      if (this.elements.btnImportToPlaylist) {
+        this.elements.btnImportToPlaylist.addEventListener('click', () => {
+          if (!this.currentDetailId || this.currentDetailId === '_favorites') return;
+          const plId = this.currentDetailId;
+          this.close();
+          if (window.Trove.importer && typeof window.Trove.importer.open === 'function') {
+            window.Trove.importer.open('', { targetPlaylistId: plId });
+          }
+        });
+      }
 
       // Subview Delete
       if (this.elements.btnDeletePlaylist) {
@@ -572,6 +585,9 @@
       if (this.elements.btnDeletePlaylist) {
         this.elements.btnDeletePlaylist.classList.remove('hidden');
       }
+      if (this.elements.btnImportToPlaylist) {
+        this.elements.btnImportToPlaylist.classList.remove('hidden');
+      }
       if (this.elements.detailTitle) this.elements.detailTitle.innerText = pl.name;
       const count = pl.items ? pl.items.length : 0;
       if (this.elements.detailMeta) {
@@ -639,6 +655,9 @@
       }
       if (this.elements.btnDeletePlaylist) {
         this.elements.btnDeletePlaylist.classList.add('hidden');
+      }
+      if (this.elements.btnImportToPlaylist) {
+        this.elements.btnImportToPlaylist.classList.add('hidden');
       }
 
       if (this.elements.detailTrackList) {

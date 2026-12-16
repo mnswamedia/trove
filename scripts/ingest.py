@@ -50,6 +50,24 @@ MAX_MIX_ITEMS = int(os.getenv("MAX_MIX_ITEMS", "100"))
 ENV_PAUSE_SECONDS = os.getenv("PAUSE_SECONDS", "").strip()
 
 
+def compact_playlist_entry(entry: dict) -> dict:
+    """Extract only fields needed by Worker/D1 playlists from a downloads.json manifest entry."""
+    return {
+        "id": entry.get("id") or "",
+        "filename": entry.get("filename") or "",
+        "path": entry.get("path") or entry.get("filename") or "",
+        "format": entry.get("format") or "",
+        "size_bytes": entry.get("size_bytes") or 0,
+        "artist": entry.get("artist") or "",
+        "duration": entry.get("duration") or "",
+        "duration_seconds": entry.get("duration_seconds") or 0,
+        "youtube_url": entry.get("youtube_url") or "",
+        "thumbnail_url": entry.get("thumbnail_url") or "",
+        "ingested_at": entry.get("ingested_at") or 0,
+        "ingested_at_iso": entry.get("ingested_at_iso") or "",
+    }
+
+
 def main():
     bucket_id = os.environ.get("BUCKET_ID", "mnswa/trove_dataset").strip()
     token = os.environ.get("HF_TOKEN") or os.environ.get("INPUT_HF_TOKEN") or ""
@@ -172,6 +190,7 @@ def main():
             expanded_targets = []
             seen_target_keys = set()
             pre_skipped_count = 0
+            pre_skipped_playlist_entries = []
 
             for raw_target in targets:
                 if needs_expansion(raw_target):
@@ -218,6 +237,8 @@ def main():
                     seen_target_keys.add(dedup_key)
                     if vid and vid in archive_ids:
                         pre_skipped_count += 1
+                        if vid in entries_by_id:
+                            pre_skipped_playlist_entries.append(compact_playlist_entry(entries_by_id[vid]))
                         continue
                     expanded_targets.append(sub_url)
 
@@ -254,6 +275,7 @@ def main():
                     else f"All {pre_skipped_count} track(s) already in library"
                 ),
                 items=expanded_payload_items,
+                playlist_entries=pre_skipped_playlist_entries,
             )
 
             pause_seconds = int(ENV_PAUSE_SECONDS) if ENV_PAUSE_SECONDS.isdigit() else (4 if total_targets > 10 else 10)
@@ -281,9 +303,11 @@ def main():
                 downloader.optimize_covers()
 
                 files_to_push = []
+                manifest_by_local_path = {}
                 for mf in pending:
                     mdata, manifest_entry = downloader.enrich_metadata(mf, bucket_id, now_epoch, now_iso)
                     vid = manifest_entry.get("id")
+                    manifest_by_local_path[str(mf)] = manifest_entry
 
                     if mf.name in entries_by_filename:
                         entries_by_filename[mf.name].update(manifest_entry)
@@ -315,6 +339,7 @@ def main():
                     files_to_push.append((archive_file, "all_songs.txt", "ledger"))
 
                 chunk_uploaded = 0
+                uploaded_playlist_entries = []
 
                 def _push_worker(item):
                     l_path, r_path, ftype = item
@@ -328,6 +353,8 @@ def main():
                             if ftype == "media":
                                 uploaded_media_paths.add(l_path)
                                 chunk_uploaded += 1
+                                if l_path in manifest_by_local_path:
+                                    uploaded_playlist_entries.append(compact_playlist_entry(manifest_by_local_path[l_path]))
                                 try:
                                     os.remove(l_path)
                                 except Exception:
@@ -357,6 +384,7 @@ def main():
                     phase_detail=f"Uploaded chunk #{chunk_number} ({total_uploaded} saved to library)",
                     chunks_uploaded=chunk_number,
                     uploaded_media=total_uploaded,
+                    playlist_entries=uploaded_playlist_entries,
                 )
                 return chunk_uploaded
 
@@ -554,6 +582,8 @@ def main():
                         "status": "skipped",
                         "message": skip_reason
                     })
+                    skipped_vid = extract_video_id_from_str(target) if dl_status == "skipped_archive" else ""
+                    skipped_entries = [compact_playlist_entry(entries_by_id[skipped_vid])] if skipped_vid and skipped_vid in entries_by_id else []
                     send_telemetry_event(
                         "item_ended",
                         run_id=JOB_ID,
@@ -562,6 +592,7 @@ def main():
                         status="skipped_archive",
                         title=target,
                         skipped_tracks=pre_skipped_count + skipped_in_loop,
+                        playlist_entries=skipped_entries,
                     )
                 else:
                     err_msg = err_msg or "Download failed (sign in or unavailable)"

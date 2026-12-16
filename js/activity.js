@@ -487,13 +487,22 @@
       const activeItem = items.find(it => it.status === 'downloading');
       const meta = run.meta || {};
 
-      // Auto-sync Explorer once when a watched run transitions to completed with new tracks
-      if ((prevStatus === 'queued' || prevStatus === 'in_progress') && isCompleted && succeededCount > 0 && this._lastSyncedRunId !== run.id) {
-        this._lastSyncedRunId = run.id;
-        if (window.Trove.explorer && typeof window.Trove.explorer.loadRepository === 'function') {
-          window.Trove.explorer.loadRepository(true);
+      // Auto-sync Explorer & Playlists once when a watched run transitions to completed
+      if ((prevStatus === 'queued' || prevStatus === 'in_progress') && isCompleted && this._lastSyncedRunId !== run.id) {
+        if (succeededCount > 0 || (meta.playlist_added_count || 0) > 0) {
+          this._lastSyncedRunId = run.id;
+          if (succeededCount > 0 && window.Trove.explorer && typeof window.Trove.explorer.loadRepository === 'function') {
+            window.Trove.explorer.loadRepository(true);
+          }
+          if (meta.target_playlist_id && window.Trove.playlists && typeof window.Trove.playlists.fetchFromD1 === 'function') {
+            window.Trove.playlists.fetchFromD1();
+          }
+          if (showToast) {
+            showToast(meta.target_playlist_name
+              ? `Synced vault & "${meta.target_playlist_name}" playlist!`
+              : `Imported ${succeededCount} track(s) — library synced!`);
+          }
         }
-        if (showToast) showToast(`Imported ${succeededCount} track(s) — library synced!`);
       }
 
       // Header Pill & Pulse
@@ -578,6 +587,10 @@
         }
         if (meta.chunks_uploaded || meta.uploaded_media) {
           badges.push(`<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-sky-500/10 text-sky-700 dark:text-sky-300 border border-sky-500/20">HF Upload: ${meta.uploaded_media || 0} (Chunk ${meta.chunks_uploaded || 0})</span>`);
+        }
+        if (meta.target_playlist_name) {
+          const addedTag = meta.playlist_added_count ? ` (+${meta.playlist_added_count})` : '';
+          badges.push(`<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-violet-500/10 text-violet-700 dark:text-violet-300 border border-violet-500/20">Playlist: ${escapeHtml(meta.target_playlist_name)}${escapeHtml(addedTag)}</span>`);
         }
         if (meta.runner_step && isRunning) {
           badges.push(`<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-almond-cream/60 dark:bg-[#202532] text-stone-brown dark:text-[#c6ac8f]">Step: ${escapeHtml(meta.runner_step)}</span>`);
@@ -736,7 +749,9 @@
       try {
         const res = await window.Trove.importer.dispatchIngest({
           targets: failedUrls.join('\n'),
-          format: this.lastRun?.format || 'm4a'
+          format: this.lastRun?.format || 'm4a',
+          targetPlaylistId: this.lastRun?.meta?.target_playlist_id || '',
+          targetPlaylistName: this.lastRun?.meta?.target_playlist_name || ''
         });
         if (showToast) showToast(`Re-queued ${failedUrls.length} failed track(s)!`);
         if (res?.jobId) {
@@ -755,8 +770,11 @@
     syncLibraryNow() {
       if (window.Trove.explorer && typeof window.Trove.explorer.loadRepository === 'function') {
         window.Trove.explorer.loadRepository(true);
-        if (showToast) showToast('Refreshing vault library...');
       }
+      if (window.Trove.playlists && typeof window.Trove.playlists.fetchFromD1 === 'function') {
+        window.Trove.playlists.fetchFromD1();
+      }
+      if (showToast) showToast('Refreshing vault library...');
     },
 
     async resolveStuckRun() {
