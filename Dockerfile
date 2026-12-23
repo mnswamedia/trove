@@ -1,6 +1,6 @@
 FROM mwader/static-ffmpeg:6.1 AS ffmpeg
 
-FROM python:3.11-slim-bookworm
+FROM python:3.15-slim-bookworm
 
 ENV PIP_NO_CACHE_DIR=1 PYTHONUNBUFFERED=1
 
