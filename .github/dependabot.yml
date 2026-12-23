@@ -1,16 +1,21 @@
 version: 2
+# Each pull request runs the checks, so updates come in groups and not every day.
 updates:
   # yt-dlp needs frequent updates to keep up with YouTube. Merging one rebuilds the ingest image.
   - package-ecosystem: pip
     directory: /
-    schedule: { interval: daily }
+    schedule: { interval: weekly }
+    groups: { all: { patterns: ['*'] } } # yt-dlp and yt-dlp-ejs only work as a pair
   - package-ecosystem: npm
     directory: /
     schedule: { interval: monthly }
     groups: { all: { patterns: ['*'] } }
+    ignore: [{ dependency-name: '*', update-types: ['version-update:semver-major'] }]
   - package-ecosystem: docker
     directory: /
     schedule: { interval: monthly }
+    ignore: [{ dependency-name: '*', update-types: ['version-update:semver-major', 'version-update:semver-minor'] }]
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: monthly }
+    groups: { all: { patterns: ['*'] } }

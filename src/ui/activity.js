@@ -1,22 +1,24 @@
-import { $, el, icon } from "../lib/dom.js";
+import { $, el, icon, setText } from "../lib/dom.js";
 import { formatBytes, formatTime, plural, timeAgo } from "../lib/format.js";
 import { createSheet } from "../lib/sheet.js";
 import { toast } from "../lib/toast.js";
 import { hasWorker } from "../services/api.js";
-import { closeStuckRun, ingest, ingestChanged, isActive, loadHistory, loadRun, startIngest, watchIngest } from "../services/ingest.js";
+import { ingest, ingestChanged, isActive, loadHistory, loadRun, startIngest, stopRun, watchIngest } from "../services/ingest.js";
 import { library, refreshLibrary } from "../services/library.js";
 import { playFrom } from "../player/player.js";
 import { confirmAction } from "./confirm.js";
 
 const STAGES = ["Waiting", "Preparing", "Downloading", "Done"];
 const PREPARING = new Set(["setup", "network", "expanding"]);
-const FILTERS = { all: "All", active: "Active", succeeded: "Added", skipped: "Skipped", failed: "Failed" };
+const FILTERS = { all: "All", active: "Active", succeeded: "Added", left: "Not started", skipped: "Skipped", failed: "Failed" };
 const LOOK = {
   pending: ["clock", "Waiting", "text-faint"],
   downloading: ["loader-circle", "Downloading", "text-busy"],
   succeeded: ["circle-check", "Added", "text-good"],
   skipped_archive: ["circle-minus", "Already in your library", "text-faint"],
-  skipped_filter: ["circle-minus", "Skipped: live, too long or not available as audio", "text-faint"],
+  skipped_filter: ["circle-minus", "Skipped: Short, live or too large", "text-faint"],
+  skipped_unavailable: ["circle-minus", "Not available on YouTube", "text-faint"],
+  not_started: ["clock", "Not started", "text-faint"],
   failed: ["circle-x", "Failed", "text-bad"]
 };
 const QUIET_MS = 120000;
@@ -66,14 +68,14 @@ function stageOf(run) {
   return PREPARING.has(run.phase) ? 1 : 2;
 }
 
-const groupOf = (item) => (item.status.startsWith("skipped") ? "skipped" : item.status === "pending" || item.status === "downloading" ? "active" : item.status);
+const groupOf = (item) => (item.status === "not_started" ? "left" : item.status.startsWith("skipped") ? "skipped" : item.status === "pending" || item.status === "downloading" ? "active" : item.status);
 
 let times = {};
 function drawTimes() {
   const { run } = shown();
   if (!run || !times.elapsed) return;
   times.elapsed.textContent = formatTime(((run.ended_at || Date.now()) - run.created_at) / 1000);
-  times.stuck.hidden = !isActive(run) || Date.now() - (run.meta?.last_telemetry_at || run.updated_at || run.created_at) < QUIET_MS;
+  times.quiet.hidden = !isActive(run) || run.status === "queued" || Date.now() - (run.meta?.last_telemetry_at || run.updated_at || run.created_at) < QUIET_MS;
 }
 
 function draw() {
@@ -81,6 +83,8 @@ function draw() {
   if (!sheet.isOpen) return;
   const { run, items } = shown();
   const body = $("activity-body");
+  const { usage } = ingest;
+  setText($("activity-subtitle"), usage ? `${usage.minutes_used} of ${usage.minutes_limit} GitHub minutes this month` : "Downloads on GitHub Actions");
   if (!run) {
     const problem = error || ingest.error;
     times = {};
@@ -95,7 +99,7 @@ function draw() {
   const parts = [
     keep("picker", [run.id, history.map((item) => [item.id, item.status])], () => picker(run)),
     problem && el("p", { class: "notice mb-3" }, problem),
-    keep("summary", run, () => summary(run)),
+    keep("summary", [run, items.map(groupOf)], () => summary(run, items)),
     keep("filters", [filter, items.map(groupOf)], () => filters(items)),
     keep("list", [run.id, filter, items, library.tracks.length], () => itemList(items))
   ].filter(Boolean);
@@ -118,7 +122,7 @@ function picker(run) {
   if (history.length < 2) return null;
   const known = history.some((item) => item.id === run.id) ? history : [run, ...history];
   const select = el("select", { class: "input mb-3", "aria-label": "Choose a download", onchange: (event) => pick(event.target.value) },
-    known.map((item) => el("option", { value: item.id }, `${timeAgo(item.created_at)} · ${plural(item.total_tracks, "song")} · ${isActive(item) ? "running" : item.status}`)));
+    known.map((item) => el("option", { value: item.id }, `${timeAgo(item.created_at)} · ${plural(item.total_tracks, "song")} · ${isActive(item) ? "running" : { completed: "done", cancelled: "stopped" }[item.status] || item.status}`)));
   select.value = run.id;
   return select;
 }
@@ -136,9 +140,11 @@ async function pick(id) {
   draw();
 }
 
-function summary(run) {
+function summary(run, items) {
   const stage = stageOf(run);
   const failed = run.status === "failed";
+  const stopped = run.status === "cancelled";
+  const again = isActive(run) ? [] : items.filter((item) => item.status === "failed" || item.status === "not_started");
   const finished = run.succeeded_tracks + run.failed_tracks + (run.skipped_tracks || 0);
   const percent = run.total_tracks ? Math.min(100, Math.round((finished / run.total_tracks) * 100)) : 0;
   const elapsed = el("span", { class: "font-mono text-xs text-muted" });
@@ -147,21 +153,22 @@ function summary(run) {
     meta.warp_active && "WARP network", meta.uploaded_media && `${plural(Number(meta.uploaded_media), "file")} uploaded`,
     meta.target_playlist_name && `To "${meta.target_playlist_name}"`
   ].filter(Boolean);
-  const stuck = el("button", { type: "button", class: "btn btn-danger", hidden: true, onclick: () => closeRun(run) }, "Close stuck run");
-  times = { elapsed, stuck };
+  const quiet = el("p", { class: "text-xs text-busy", hidden: true }, "No news for two minutes. A long video can take a while. A stuck run ends by itself, or you can stop it here.");
+  times = { elapsed, quiet };
   return el("section", { class: "card flex flex-col gap-3 p-4" },
     el("div", { class: "flex items-center justify-between gap-2" },
-      el("p", { class: `text-sm font-bold ${failed ? "text-bad" : "text-heading"}` }, failed ? "Stopped with an error" : STAGES[stage]), elapsed),
+      el("p", { class: `text-sm font-bold ${failed ? "text-bad" : "text-heading"}` }, failed ? "Stopped with an error" : stopped ? "Stopped" : STAGES[stage]), elapsed),
     el("ol", { class: "flex gap-1", "aria-label": "Progress" }, STAGES.map((name, index) =>
-      el("li", { class: `h-1.5 flex-1 rounded-full ${index > stage ? "bg-track" : failed ? "bg-bad" : index === stage && stage < 3 ? "animate-pulse bg-busy" : "bg-good"}`, title: name, "aria-current": index === stage ? "step" : null }))),
+      el("li", { class: `h-1.5 flex-1 rounded-full ${index > stage ? "bg-track" : failed ? "bg-bad" : index === stage && stage < 3 ? "animate-pulse bg-busy" : stopped ? "bg-faint" : "bg-good"}`, title: name, "aria-current": index === stage ? "step" : null }))),
     run.phase_detail && el("p", { class: "break-words text-xs text-muted" }, run.phase_detail),
     el("p", { class: "text-xs text-faint" }, [`${finished} of ${run.total_tracks} (${percent}%)`, `${run.succeeded_tracks} added`, run.skipped_tracks && `${run.skipped_tracks} skipped`, run.failed_tracks && `${run.failed_tracks} failed`].filter(Boolean).join(" · ")),
-    badges.length > 0 && el("div", { class: "flex flex-wrap gap-1.5" }, badges.map((text) => el("span", { class: "pill bg-raised" }, text))),
+    quiet,
+    badges.length > 0 && el("div", { class: "flex flex-wrap gap-1.5" }, badges.map((text) => el("span", { class: "pill block max-w-full truncate bg-raised" }, text))),
     el("div", { class: "flex flex-wrap gap-2" },
-      run.failed_tracks > 0 && !isActive(run) && el("button", { type: "button", class: "btn btn-primary", onclick: retry }, icon("rotate-ccw"), "Retry failed"),
+      again.length > 0 && el("button", { type: "button", class: "btn btn-primary", onclick: () => retry(again) }, icon("rotate-ccw"), again.some((item) => item.status === "failed") ? `Try ${again.length} again` : `Download the other ${again.length}`),
+      isActive(run) && el("button", { type: "button", class: "btn btn-danger", onclick: () => stop(run) }, icon("circle-stop"), "Stop"),
       el("button", { type: "button", class: "btn", onclick: () => refreshLibrary().then(() => toast(library.error ? library.error.message : "The library is up to date.")) }, icon("refresh-cw"), "Refresh library"),
-      run.github_url && el("a", { class: "btn", href: run.github_url, target: "_blank", rel: "noopener" }, icon("external-link"), "GitHub"),
-      stuck));
+      run.github_url && el("a", { class: "btn", href: run.github_url, target: "_blank", rel: "noopener" }, icon("external-link"), "GitHub")));
 }
 
 function filters(items) {
@@ -197,23 +204,23 @@ function itemRow(item) {
     track && el("button", { type: "button", class: "btn-icon", title: "Play", "aria-label": `Play ${track.title}`, onclick: () => playFrom([track], track) }, icon("play")));
 }
 
-async function retry() {
-  const { run, items } = shown();
-  const targets = items.filter((item) => item.status === "failed").map((item) => item.url);
+async function retry(items) {
+  const { run } = shown();
+  const targets = items.slice(0, 500).map((item) => item.url); // the most the Worker takes at once
   try {
     await startIngest(targets, { format: run.format === "mp4" ? "mp4" : "m4a", playlistId: run.meta?.target_playlist_id || "" });
     chosen = null;
-    toast(`Trying ${plural(targets.length, "song")} again.`);
+    toast(`Downloading ${plural(targets.length, "song")}.`);
     readHistory();
   } catch (err) {
     toast(err.message, { duration: 5000 });
   }
 }
 
-async function closeRun(run) {
-  if (!await confirmAction("Close this run?", "It has sent nothing for two minutes. Closing it only marks it as failed here. It does not stop the job on GitHub.", "Close run")) return;
+async function stop(run) {
+  if (!await confirmAction("Stop this download?", "The job on GitHub is stopped too. Songs that were already added stay. You can download the others later.", "Stop")) return;
   try {
-    await closeStuckRun(run.id);
+    await stopRun(run.id);
     readHistory();
   } catch (err) {
     toast(err.message);

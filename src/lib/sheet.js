@@ -7,6 +7,12 @@ const open = [];
 export const topLayer = () => open.at(-1) || document.body;
 export const topLayerChanged = emitter();
 
+/** iPhones slide the keyboard over the page. Sheets move up by its height, so their fields stay visible. */
+visualViewport?.addEventListener("resize", () => {
+  const covered = Math.round(innerHeight - visualViewport.height * visualViewport.scale);
+  document.documentElement.style.setProperty("--keyboard", `${covered > 120 ? covered : 0}px`);
+});
+
 const HIDDEN = { bottom: "translateY(105%)", top: "translateY(-105%)" };
 
 /**
@@ -70,21 +76,27 @@ export function createSheet(dialog, { from = "bottom", onOpen, onClose, handle =
 function dragToClose(dialog, handle, direction, sheet) {
   let startY = null;
   let offset = 0;
+  let last = null; // the previous point, to tell a quick flick from a slow drag
+  let speed = 0;
   handle.addEventListener("pointerdown", (event) => {
     if (event.target.closest("button, input, a, select")) return;
     startY = event.clientY;
     offset = 0;
+    speed = 0;
+    last = event;
     handle.setPointerCapture(event.pointerId);
   });
   handle.addEventListener("pointermove", (event) => {
     if (startY === null) return;
     offset = Math.max(0, (event.clientY - startY) * direction);
+    speed = ((event.clientY - last.clientY) * direction) / Math.max(1, event.timeStamp - last.timeStamp);
+    last = event;
     dialog.style.transform = `translateY(${offset * direction}px)`;
   });
   const end = () => {
     if (startY === null) return;
     startY = null;
-    if (offset > 80) sheet.close();
+    if (offset > 80 || (offset > 15 && speed > 0.5)) sheet.close();
     else if (offset) moveTo(dialog, "none");
   };
   handle.addEventListener("pointerup", end);

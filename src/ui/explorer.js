@@ -128,8 +128,8 @@ function drawEmpty(empty) {
 
 function drawBreadcrumbs(browsing) {
   const nav = $("breadcrumbs");
-  nav.hidden = !browsing;
-  if (!browsing) return;
+  nav.hidden = !browsing || !view.folder;
+  if (nav.hidden) return;
   const names = view.folder ? view.folder.split("/") : [];
   const crumb = (label, folder, last) => el("button", {
     type: "button", class: `min-h-[28px] shrink-0 rounded px-1.5 hover:bg-hover ${last ? "font-bold text-heading" : ""}`,
@@ -147,6 +147,8 @@ function drawControls() {
   setPressed($("view-btn"), view.flat, view.flat ? "Show folders" : "Show all files in one list");
   setIcon($("view-btn").firstElementChild, view.flat ? "list" : "folder-tree");
   setPressed($("saved-btn"), view.savedOnly);
+  $("saved-item").setAttribute("aria-checked", view.savedOnly);
+  $("filter-btn").setAttribute("aria-pressed", view.filter !== "all" || view.savedOnly);
   $("search-clear").hidden = !view.query;
 }
 
@@ -158,6 +160,7 @@ function drawStatus() {
   $("stats").replaceChildren(...[plural(music, "song"), videos && plural(videos, "video"), size && formatBytes(size)].filter(Boolean)
     .flatMap((text, index) => [index ? " · " : "", el("span", {}, text)]));
   $("stats").hidden = !tracks.length;
+  $("search").placeholder = tracks.length ? `Search ${plural(tracks.length, "file")}…` : "Search songs…";
   setText($("footer-status"), status === "loading" ? "Updating…" : error ? "Not up to date" : tracks.length ? "Up to date" : "Ready");
   const notice = $("library-notice");
   notice.hidden = !(error && tracks.length);
@@ -202,6 +205,7 @@ export function startExplorer(actions) {
     saveView();
   });
   $("saved-btn").addEventListener("click", toggleSaved);
+  $("saved-item").addEventListener("click", toggleSaved);
   $("search").addEventListener("input", debounce(() => {
     view.query = $("search").value.trim();
     draw({ top: true });

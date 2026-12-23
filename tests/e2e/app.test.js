@@ -141,20 +141,93 @@ test("a shared link only fills in the form", async ({ app }) => {
   expect((await hub.env.DB.prepare("SELECT COUNT(*) AS runs FROM ingest_runs").first()).runs).toBe(0);
 });
 
-test("fits the screen and every button has a name", async ({ app }) => {
+/** Controls without a name, outside the screen, or with something else on top of them. */
+const findProblems = () => {
+  const top = [...document.querySelectorAll("dialog[open]")].at(-1) || document.body;
+  return [...top.querySelectorAll("button, input, select")].filter((node) => node.checkVisibility()).filter((node) => {
+    const box = node.getBoundingClientRect();
+    if (!box.width) return false;
+    const named = node.getAttribute("aria-label") || node.textContent.trim() || node.labels?.length || node.title;
+    if (!named) return true;
+    if (node.closest(".no-scrollbar")) return false;
+    if (box.left < -1 || box.right > innerWidth + 1) return true;
+    const list = node.closest(".overflow-y-auto, .sheet-body, #player-controls");
+    const [x, y] = [box.left + box.width / 2, box.top + box.height / 2];
+    const area = (list || document.documentElement).getBoundingClientRect();
+    if (y < area.top || y > Math.min(area.bottom, innerHeight)) return !list; // can be scrolled to
+    const hit = document.elementFromPoint(x, y);
+    return !node.contains(hit) && !hit?.contains(node);
+  }).map((node) => node.id || node.outerHTML.slice(0, 120));
+};
+
+for (const [name, size] of Object.entries({ "its own": null, "a small phone": [320, 568], "a phone on its side": [740, 360] })) {
+  test(`everything can be reached on ${name} screen`, async ({ app }) => {
+    const { page } = app;
+    if (size) await page.setViewportSize({ width: size[0], height: size[1] });
+    await app.play("Hello");
+    await app.playing("Hello");
+    for (const [open, back] of [[null], ["#bar-open"], ["#effects-btn", true], ["#queue-btn", true], ["#save-btn", true], ["#player-close"], ["#import-btn", true], ["#activity-btn", true]]) {
+      if (open) await page.locator(open).click();
+      await page.waitForTimeout(400);
+      expect(await page.evaluate(findProblems), `after ${open}`).toEqual([]);
+      if (back) await page.goBack();
+      await page.waitForTimeout(250);
+    }
+  });
+}
+
+test("covers show in the list and in the player", async ({ app, hub, context }) => {
   const { page } = app;
+  const picture = await readFile("public/icons/icon-32x32.png");
+  hub.files.push("covers/Hello.jpg");
+  hub.titles = [...hub.titles, ""];
+  await context.route(/cdn\.test\/covers/, (route) => route.fulfill({ headers: { "Access-Control-Allow-Origin": "*" }, contentType: "image/png", body: picture }));
+  await page.locator("#menu-btn").click();
+  await page.locator("#refresh-btn").click();
+  await expect(app.row("Hello").locator("img")).toBeVisible();
   await app.play("Hello");
-  for (const open of [null, "#bar-open", "#effects-btn"]) {
-    if (open) await page.locator(open).click();
-    await page.waitForTimeout(400);
-    const problems = await page.evaluate(() => [...document.querySelectorAll("button, input, select")].filter((node) => node.checkVisibility()).filter((node) => {
-      const box = node.getBoundingClientRect();
-      const scrolls = node.closest(".no-scrollbar");
-      const named = node.getAttribute("aria-label") || node.textContent.trim() || node.labels?.length || node.title;
-      return !named || (!scrolls && box.width > 0 && (box.left < -1 || box.right > innerWidth + 1));
-    }).map((node) => node.id || node.outerHTML.slice(0, 120)));
-    expect(problems).toEqual([]);
-  }
+  await expect(page.locator("#bar-cover")).toBeVisible();
+  await page.locator("#bar-open").click();
+  await expect(page.locator("#player-cover")).toBeVisible();
+});
+
+test("a download can be stopped, and the rest started later", async ({ app }) => {
+  const { page, hub } = app;
+  const starts = [];
+  hub.env.GH_TOKEN = "gh";
+  hub.internet = (url, init) => {
+    if (url.endsWith("/dispatches")) starts.push(JSON.parse(init.body).inputs);
+    return url.endsWith("/dispatches") ? new Response(null, { status: 204 }) : Response.json({ workflow_runs: [] });
+  };
+  await page.locator("#import-btn").click();
+  await page.locator("#import-links").fill("https://youtu.be/dQw4w9WgXcQ https://youtu.be/aaaaaaaaaaa");
+  await page.locator("#import-submit").click();
+  await page.locator("#activity-btn").click();
+  await expect(page.locator("#activity-subtitle")).toContainText("of 1500 GitHub minutes");
+  await page.locator("#activity-body").getByRole("button", { name: "Stop" }).click();
+  await page.locator("#confirm-ok").click();
+  await expect(page.locator("#activity-body")).toContainText("Stopped by you");
+  await page.getByRole("button", { name: "Download the other 2" }).click();
+  await expect.poll(() => starts.length).toBe(2);
+  expect(starts[1].targets).toBe(starts[0].targets);
+});
+
+test("trying again after a lost answer does not start a second download", async ({ app, context }) => {
+  const { page, hub } = app;
+  const ids = [];
+  hub.env.GH_TOKEN = "gh";
+  await context.route("https://worker.test/ingest/dispatch", (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    ids.push(route.request().postDataJSON().request_id);
+    return ids.length === 1 ? route.abort() : route.fallback();
+  });
+  await page.locator("#import-btn").click();
+  await page.locator("#import-links").fill("https://youtu.be/dQw4w9WgXcQ");
+  await page.locator("#import-submit").click();
+  await expect(page.locator("#import-error")).toBeVisible();
+  await page.locator("#import-submit").click();
+  await expect.poll(() => ids.length).toBe(2);
+  expect(ids[1]).toBe(ids[0]);
 });
 
 test.describe("first visit", () => {
@@ -311,7 +384,8 @@ test("songs saved by the first version stay on the device", async ({ page, hub }
     };
   }));
   await page.goto("./");
-  await page.locator("#saved-btn").click();
+  await page.locator("#filter-btn").click();
+  await page.locator("#saved-item").click();
   await expect(page.locator(".row:visible")).toHaveCount(1);
   await expect(page.locator(".row:visible")).toContainText("Hello");
   expect(hub.requests.some((request) => request.path.endsWith("Hello.m4a"))).toBe(false);
@@ -386,7 +460,9 @@ test.describe("updates", () => {
       const shells = () => page.evaluate(async () => (await caches.keys()).filter((key) => key.startsWith("trove-shell-")));
       expect(await shells()).toEqual(["trove-shell-first"]);
       version = "second";
-      await page.locator("#version-btn").click();
+      await page.locator("#menu-btn").click();
+      await page.locator("[data-open=settings]").click();
+      await page.locator("#update-btn").click();
       await expect(page.locator("#toast")).toContainText("A new version is ready");
       expect(await shells()).toContain("trove-shell-first");
       await Promise.all([page.waitForEvent("load"), page.locator("#toast button").click()]);

@@ -68,15 +68,38 @@
   .icon { @apply shrink-0; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   .icon.filled { fill: currentColor; }
 
-  .btn { @apply inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-xl border border-field-line bg-field px-3.5 text-xs font-semibold text-muted transition-colors hover:bg-hover disabled:pointer-events-none disabled:opacity-50; }
+  .btn, .btn-icon, .btn-stack, .btn-play { transition: background-color 0.15s, color 0.15s, border-color 0.15s, transform 0.15s; }
+  .btn:active, .btn-icon:active, .btn-stack:active, .btn-play:active { transform: scale(0.94); }
+  .btn { @apply inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-xl border border-field-line bg-field px-3.5 text-xs font-semibold text-muted hover:bg-hover disabled:pointer-events-none disabled:opacity-50; }
   .btn-tool { @apply btn min-h-[32px] rounded-lg px-2.5 text-heading shadow-sm; }
+  .btn-square { @apply w-8 px-0; }
+  .btn-link { @apply rounded-lg px-2 py-2 text-xs font-semibold text-accent hover:bg-hover; }
+  .btn-stack { @apply flex min-w-0 flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] font-semibold text-muted hover:bg-hover hover:text-ink; }
+  .btn-stack span { @apply max-w-full truncate; }
   .btn-primary { @apply border-primary bg-primary text-on-primary hover:bg-primary/90; }
   .btn-danger { @apply border-bad/40 text-bad; }
   .btn-tool[aria-pressed="true"] { @apply border-accent bg-active; }
-  .btn-icon { @apply inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-hover hover:text-ink disabled:opacity-40; }
+  .btn-icon { @apply inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-muted hover:bg-hover hover:text-ink disabled:opacity-40; }
   .btn-icon[aria-pressed="true"] { @apply text-accent; }
   .like[aria-pressed="true"] { @apply text-like; }
   .like[aria-pressed="true"] .icon { fill: currentColor; }
+
+  .page { @apply mx-auto flex h-[100dvh] max-w-6xl flex-col gap-1.5 sm:gap-2; padding: max(0.375rem, env(safe-area-inset-top)) max(0.625rem, env(safe-area-inset-right)) max(0.5rem, env(safe-area-inset-bottom)) max(0.625rem, env(safe-area-inset-left)); }
+  .page-top { @apply flex shrink-0 flex-col gap-1.5 sm:gap-2; }
+  .search { @apply h-8; }
+  .bar { @apply relative w-full shrink-0 rounded-2xl border border-line bg-raised px-2.5 py-2 shadow-lg sm:px-4; animation: rise 0.28s cubic-bezier(0.22, 1, 0.36, 1); }
+
+  /* The cover is the largest square that fits the space left over. */
+  .cover-stage { @apply relative flex min-h-0 w-full flex-1 select-none items-center justify-center; container-type: size; }
+  .cover-art { @apply relative flex aspect-square items-center justify-center overflow-hidden rounded-2xl border border-line bg-subtle text-faint shadow-xl; width: min(94cqw, 94cqh, 30rem); }
+  .lyrics-stage { container-type: size; }
+  #lyrics { padding-block: 25cqh; }
+  #player-top { padding: max(0.5rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) 0.25rem max(1rem, env(safe-area-inset-left)); }
+  #player-controls { @apply mx-auto flex w-full max-w-2xl shrink-0 flex-col gap-2 pt-3 sm:gap-3; padding-inline: 1rem; padding-bottom: max(0.75rem, env(safe-area-inset-bottom)); }
+
+  /* Always two lines high on phones, so the cover keeps its size from song to song. */
+  #player-title { @apply line-clamp-2 flex-none break-words text-lg font-bold leading-snug text-heading sm:line-clamp-1 sm:text-2xl; }
+  @media (max-width: 639px) { .player-names { @apply flex flex-col justify-center; min-height: 4.6rem; } }
 
   .pill { @apply inline-flex shrink-0 items-center gap-1 rounded-md bg-subtle px-1.5 py-0.5 font-mono text-[10px] font-semibold text-muted; }
   .section-title { @apply text-xs font-bold uppercase tracking-wider text-heading; }
@@ -100,16 +123,20 @@
   /* Rows of a virtual list all have the same height (see ROW_HEIGHT in ui/track-row.js). */
   .row { @apply absolute inset-x-0 top-0 h-14 overflow-hidden border-b border-line/60 bg-subtle; touch-action: pan-y; }
   .row-body { @apply flex h-full items-center gap-2 border-l-4 border-l-transparent bg-surface pl-2 pr-1 transition-colors sm:pl-3 sm:pr-2; }
-  .row:hover .row-body { @apply bg-hover; }
+  @media (hover: hover) { .row:hover .row-body { @apply bg-hover; } }
+  .row-body:active { @apply bg-hover; }
   .row.is-current .row-body { @apply border-l-accent bg-active; }
   .row-cover { @apply relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line/60 bg-subtle text-muted; }
   .row-cover img { @apply absolute inset-0 h-full w-full object-cover; }
 
-  .sheet { @apply fixed inset-x-0 bottom-0 top-auto mx-auto flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl border border-line bg-surface shadow-2xl sm:bottom-4 sm:max-h-[86dvh] sm:rounded-2xl; }
-  .sheet-top { @apply bottom-auto top-0 rounded-b-3xl rounded-t-none sm:top-4 sm:rounded-2xl; }
-  .sheet-full { @apply bottom-0 top-0 h-[100dvh] max-h-none max-w-none rounded-none border-0 bg-page sm:bottom-0 sm:max-h-none sm:rounded-none; }
+  /* --keyboard is the height of an on-screen keyboard that covers the page (see lib/sheet.js). */
+  .sheet { @apply fixed inset-x-0 top-auto mx-auto flex w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl border border-line bg-surface shadow-2xl sm:rounded-2xl; bottom: var(--keyboard, 0px); max-height: calc(94dvh - var(--keyboard, 0px)); }
+  .sheet-tall { height: 88dvh; }
+  .sheet-top { @apply rounded-b-3xl rounded-t-none sm:rounded-2xl; top: 0; bottom: auto; }
+  .sheet-top .sheet-head { padding-top: max(0.75rem, env(safe-area-inset-top)); }
+  .sheet-full { @apply h-[100dvh] max-w-none rounded-none border-0 bg-page sm:rounded-none; top: 0; bottom: 0; max-height: none; }
   .sheet:not([open]) { display: none; }
-  .sheet-head { @apply relative flex shrink-0 items-center gap-3 border-b border-line px-4 pb-3 pt-5 sm:px-6 sm:pt-4; touch-action: none; }
+  .sheet-head { @apply relative flex shrink-0 items-center gap-3 border-b border-line px-4 pb-2.5 pt-4 sm:px-6; touch-action: none; }
   .sheet-head::before { content: ""; @apply absolute left-1/2 top-2 h-1 w-10 -translate-x-1/2 rounded-full bg-track sm:hidden; }
   .sheet-top .sheet-head::before { content: none; }
   .sheet-icon { @apply flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-subtle text-muted; }
@@ -123,6 +150,9 @@
   .slider::-webkit-slider-thumb { @apply -mt-[5px] h-4 w-4 appearance-none rounded-full bg-accent shadow; }
   .slider::-moz-range-thumb { @apply h-4 w-4 rounded-full border-0 bg-accent; }
   .slider-vertical { writing-mode: vertical-lr; direction: rtl; @apply w-6 cursor-pointer; accent-color: rgb(var(--accent)); }
+
+  .toast { @apply fixed inset-x-0 mx-auto w-fit max-w-[92vw] bg-primary px-4 py-2.5 text-sm font-semibold text-on-primary shadow-xl; top: max(0.75rem, env(safe-area-inset-top)); bottom: auto; }
+  .toast:popover-open { @apply flex items-center gap-3; animation: drop 0.24s cubic-bezier(0.22, 1, 0.36, 1); }
 
   .no-scrollbar { scrollbar-width: none; }
   .no-scrollbar::-webkit-scrollbar { display: none; }
@@ -140,7 +170,62 @@
 [popover]:popover-open { animation: fade-in 0.12s ease-out; }
 [popover]::backdrop { background: transparent; }
 
+.row-cover img, #bar-cover, #player-cover { animation: fade-in 0.2s ease-out; }
+
 @keyframes fade-in { from { opacity: 0; } }
+@keyframes rise { from { opacity: 0; transform: translateY(1rem); } }
+@keyframes drop { from { opacity: 0; transform: translateY(-0.75rem); } }
+
+@media (min-width: 640px) {
+  .page { padding-inline: 1rem; }
+  .sheet:not(.sheet-top, .sheet-full) { bottom: 1rem; max-height: 86dvh; }
+  .sheet-top { top: 1rem; max-height: 86dvh; }
+  .sheet-tall { height: 80dvh; }
+  .toast { top: auto; bottom: 7rem; }
+  .toast:popover-open { animation-name: rise; }
+  .sheet-full > .toast { top: 0.75rem; bottom: auto; animation-name: drop; } /* clear of the player buttons */
+}
+
+/* Fingers need more room than a mouse pointer. */
+@media (pointer: coarse) {
+  .btn, .btn-tool, .tab, .btn-link, .search, select.input, .input { min-height: 40px; }
+  .btn-icon { min-width: 40px; min-height: 40px; }
+  .btn-square { width: 40px; }
+  .btn-stack { min-height: 48px; }
+  .menu { font-size: 0.875rem; }
+  .menu-item { padding-block: 0.7rem; }
+  .slider::-webkit-slider-thumb { height: 18px; width: 18px; margin-top: -6px; }
+}
+
+/* Lyrics need every line they can get on a phone. */
+@media (max-width: 639px) {
+  .lyrics-stage .tab { min-height: 34px; padding-inline: 0.5rem; }
+  .lyrics-stage .btn-icon { min-width: 34px; width: 34px; }
+  #lyrics-sync { margin: 0; }
+  #player:has(#lyrics-stage:not([hidden])) .player-names { min-height: 0; }
+  #player:has(#lyrics-stage:not([hidden])) #player-title { -webkit-line-clamp: 1; }
+}
+
+/* A phone on its side: bars share a row, and the player puts the cover next to the controls. */
+@media (max-height: 500px) and (orientation: landscape) {
+  .page-top { flex-direction: row; align-items: center; }
+  .page-top > header { padding-block: 0.125rem; }
+  .page-top > :last-child { flex: 1; min-width: 0; }
+  .page-top #stats, .page-top .btn-tool span:not([data-ingest-dot]), .page-foot { display: none !important; }
+  .page-top > header { gap: 0.75rem; }
+  .bar { padding-block: 0.25rem; }
+  .sheet-head { padding-block: 0.625rem 0.375rem; }
+  .sheet:not(.sheet-full) { max-height: 96dvh; bottom: 0; }
+  .sheet-top { top: 0; bottom: auto !important; }
+  .toast { bottom: auto; top: 0.5rem; }
+  #player[open] { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 0.8fr) minmax(0, 1fr); }
+  #player-top { grid-column: 1 / -1; max-width: none; padding-block: 0.25rem 0; }
+  #stage { padding: 0 0 max(0.5rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left)); }
+  #player-controls { justify-content: center; gap: 0.25rem; overflow-y: auto; padding-top: 0; padding-right: max(1rem, env(safe-area-inset-right)); }
+  #player-title { -webkit-line-clamp: 1; min-height: 0; }
+  #player-play { height: 3rem; width: 3rem; }
+  .btn-stack { min-height: 40px; padding-block: 0.125rem; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after, ::backdrop { animation-duration: 1ms !important; transition-duration: 1ms !important; }

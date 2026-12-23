@@ -144,11 +144,16 @@ export function pullToRefresh(scroller, indicator, onRefresh) {
     if (distance < THRESHOLD && next >= THRESHOLD) buzz();
     if (next !== distance) show(distance = next);
   }, { passive: true });
-  const end = () => {
+  const end = async () => {
     if (startY === null) return;
     startY = null;
-    if (distance >= THRESHOLD) onRefresh();
-    if (distance) show(0);
+    if (distance >= THRESHOLD) {
+      indicator.lastElementChild.textContent = "Updating…";
+      indicator.firstElementChild.classList.add("animate-spin");
+      await onRefresh();
+      indicator.firstElementChild.classList.remove("animate-spin");
+    }
+    if (distance && startY === null) show(0);
   };
   scroller.addEventListener("touchend", end);
   scroller.addEventListener("touchcancel", end);

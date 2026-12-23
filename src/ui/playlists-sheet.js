@@ -128,8 +128,9 @@ function drawPlaylist() {
   const tracks = songsOf(openId);
   const id = openId;
   toolbar.replaceChildren(
-    el("button", { type: "button", class: "btn-icon", title: "All playlists", "aria-label": "All playlists", onclick: () => { openId = null; draw(); } }, icon("arrow-left", "w-5 h-5")),
-    el("h3", { class: "min-w-0 flex-1 truncate text-sm font-bold text-heading" }, name),
+    el("div", { class: "-ml-2 flex min-w-0 basis-full items-center gap-1 sm:flex-1 sm:basis-0" }, // its own line on phones, so the name stays readable
+      el("button", { type: "button", class: "btn-icon", title: "All playlists", "aria-label": "All playlists", onclick: () => { openId = null; draw(); } }, icon("arrow-left", "w-5 h-5")),
+      el("h3", { class: "min-w-0 truncate text-sm font-bold text-heading" }, name)),
     button("play", "Play", () => playAll(id), "btn-primary"),
     el("button", { type: "button", class: "btn-icon", title: "Keep on this device", "aria-label": "Keep this playlist on this device", onclick: () => keepAll(tracks) }, icon("cloud-download")),
     id === FAVORITES ? "" : el("button", { type: "button", class: "btn-icon", title: "Download songs into this playlist", "aria-label": "Download songs into this playlist", onclick: () => openImport({ playlistId: id }) }, icon("download")),

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import worker from "../../workers/index.js";
 import { pickBestMatch } from "../../workers/routes/lyrics.js";
 import { cleanUpHistory } from "../../workers/routes/metrics.js";
-import { createD1, migrate } from "./d1.js";
+import { createD1 } from "./d1.js";
 
 const realFetch = globalThis.fetch;
 let env, github;
@@ -78,17 +78,20 @@ test("one bad change rejects the whole request", async () => {
 
 test("the migration keeps existing playlists, likes and queue", async () => {
   const sqlite = new DatabaseSync(":memory:");
-  migrate(sqlite, (f) => f.startsWith("0001"));
+  // The tables of the first version, as they are on the live database.
+  sqlite.exec(`CREATE TABLE playlists (id TEXT PRIMARY KEY, name TEXT NOT NULL, items TEXT NOT NULL DEFAULT '[]', updated_at INTEGER NOT NULL)`);
   const insert = sqlite.prepare("INSERT INTO playlists (id, name, items, updated_at) VALUES (?, ?, ?, 1)");
   insert.run("p", "Old", JSON.stringify([{ path: "b.m4a", name: "b" }, { path: "a.m4a" }, { name: "no path" }]));
   insert.run("_favorites", "Liked", JSON.stringify(["x.m4a", { path: "y.m4a" }]));
   insert.run("broken", "Broken", "not json");
-  migrate(sqlite, (f) => !f.startsWith("0001"));
-  env.DB = createD1(sqlite, { migrated: true });
+  env.DB = createD1(sqlite);
   const result = await call("GET", "/playlists");
   assert.deepEqual(paths(result, "p"), ["b.m4a", "a.m4a"]);
   assert.deepEqual(paths(result, "_favorites"), ["x.m4a", "y.m4a"]);
   assert.deepEqual(paths(result, "broken"), []);
+  env.DB = createD1(sqlite); // another Worker instance: nothing is applied twice
+  assert.deepEqual(paths(await call("GET", "/playlists"), "p"), ["b.m4a", "a.m4a"]);
+  assert.deepEqual(sqlite.prepare("SELECT name FROM d1_migrations").all().map((row) => row.name), ["0001_init.sql", "0002_sync.sql"]);
 });
 
 const VIDEO = "https://youtu.be/dQw4w9WgXcQ";
@@ -110,13 +113,14 @@ test("a refused dispatch closes the run and its songs", async () => {
   assert.equal(result.status, 502);
   const { run, items } = await call("GET", "/ingest/status");
   assert.equal(run.status, "failed");
-  assert.equal(items[0].status, "failed");
+  assert.equal(items[0].status, "not_started");
+  assert.equal(github.calls.filter((c) => c.url.endsWith("/dispatches")).length, 1); // a clear no is not repeated
 });
 
 test("the run token works for its own run, until the run ends", async () => {
   await sync(op("save", "p", { name: "Mix" }));
   const { run_id } = await dispatch({ target_playlist_id: "p" });
-  const other = await dispatch({ request_id: "r2" });
+  const other = await dispatch({ request_id: "r2", format: "mp4" });
   github.calls.pop();
   const token = lastInputs().callback_token;
   const update = (body, id = run_id) => call("POST", "/ingest/update", { run_id: id, ...body }, token);
@@ -148,7 +152,7 @@ test("a quiet run is matched to GitHub by its job ID, not by time", async () => 
     { id: 2, display_title: `Ingest ${run_id}`, status: "completed", conclusion: "cancelled" }
   ] });
   const { run, items } = await call("GET", "/ingest/status");
-  assert.deepEqual([run.github_run_id, run.status, items[0].status], ["2", "failed", "failed"]);
+  assert.deepEqual([run.github_run_id, run.status, items[0].status], ["2", "failed", "not_started"]);
 });
 
 test("listens are counted, and old history becomes hourly totals", async () => {
@@ -227,4 +231,89 @@ test("a rebuild needs no links", async () => {
   assert.equal(status, 200);
   assert.equal(lastInputs().backfill, "true");
   assert.ok(run_id);
+});
+
+const HOUR = 60 * 60 * 1000;
+const VIDEOS = ["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc", "ddddddddddd"];
+const start = (i) => dispatch({ targets: VIDEOS[i], request_id: `s${i}` });
+const pastRun = (id, minutes, ageHours, status = "completed") => {
+  const created = Date.now() - ageHours * HOUR;
+  env.DB.sqlite.prepare("INSERT INTO ingest_runs (id, status, created_at, updated_at, started_at, ended_at, meta_json) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .run(id, status, created, created, created, status === "completed" ? created + minutes * 60000 : null, JSON.stringify({ max_minutes: 90, last_telemetry_at: Date.now() }));
+};
+
+test("the same links are not downloaded twice at the same time, and a third run is refused", async () => {
+  const first = await start(0);
+  assert.equal((await dispatch({ targets: VIDEOS[0], request_id: "other" })).run_id, first.run_id);
+  assert.equal((await start(1)).status, 200);
+  const third = await start(2);
+  assert.equal(third.status, 409);
+  assert.match(third.error, /one is waiting/);
+  assert.equal(github.calls.filter((c) => c.url.endsWith("/dispatches")).length, 2);
+});
+
+test("the monthly minutes shorten the last run and then stop new ones", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 5, 20, 12) });
+  env.MONTHLY_MINUTES = "200";
+  await call("GET", "/health"); // creates the tables
+  pastRun("may", 90, 24 * 25); // last month does not count
+  pastRun("a", 90, 72);
+  pastRun("b", 59, 48);
+  assert.deepEqual((await call("GET", "/ingest/history")).usage, { minutes_used: 151, minutes_limit: 200, runs_today: 0, runs_limit: 20 });
+  assert.equal((await start(0)).status, 200);
+  assert.equal(lastInputs().max_minutes, "34"); // 200 - 151 - 15 to start and stop
+  const refused = await start(1);
+  assert.equal(refused.status, 429); // the running one counts in full
+  assert.match(refused.error, /200 GitHub minutes/);
+});
+
+test("there is a limit per day", async () => {
+  env.DAILY_RUNS = "2";
+  await call("GET", "/health");
+  pastRun("a", 1, 1);
+  pastRun("b", 1, 2);
+  pastRun("c", 1, 30);
+  assert.equal((await start(0)).status, 429);
+  assert.equal(github.calls.length, 0);
+});
+
+test("a server error at GitHub is tried once more, not forever", async () => {
+  github.reply = () => new Response("{}", { status: 502 });
+  assert.equal((await dispatch()).status, 502);
+  assert.equal(github.calls.length, 2);
+});
+
+test("Stop ends the run here and on GitHub, and the runner is told", async () => {
+  const { run_id } = await dispatch();
+  const { callback_token } = lastInputs();
+  await call("POST", "/ingest/update", { run_id, event: "run_started", github_run_id: "77" }, callback_token);
+  github.reply = (url) => (url.endsWith("/runs/77") ? Response.json({ id: 77, status: "in_progress" }) : new Response(null, { status: 202 }));
+  assert.equal((await call("POST", "/ingest/cancel", { run_id })).status, 200);
+  assert.ok(github.calls.some((c) => c.url.endsWith("/actions/runs/77/cancel")));
+  const { run, items } = await call("GET", "/ingest/status");
+  assert.deepEqual([run.status, items[0].status], ["cancelled", "not_started"]);
+  assert.equal((await call("POST", "/ingest/update", { run_id, event: "phase_update" }, callback_token)).status, 401);
+  assert.equal((await call("POST", "/ingest/token", { run_id }, callback_token)).status, 401);
+});
+
+test("the timer ends a run that is stuck, without anyone looking", async () => {
+  await call("GET", "/health");
+  pastRun("stuck", 0, 2, "in_progress"); // 120 minutes, may take 90 + 15
+  pastRun("busy", 0, 1, "in_progress");
+  github.reply = (url) => Response.json(url.includes("/workflows/") ? { workflow_runs: [{ id: 5, display_title: "Ingest stuck", status: "in_progress" }] } : {});
+  await worker.scheduled({ cron: "*/15 * * * *" }, env);
+  const statusOf = (id) => env.DB.sqlite.prepare("SELECT status FROM ingest_runs WHERE id = ?").get(id).status;
+  assert.deepEqual([statusOf("stuck"), statusOf("busy")], ["failed", "in_progress"]);
+  assert.ok(github.calls.some((c) => c.url.endsWith("/runs/5/cancel")));
+});
+
+test("songs left at the end of a run can be told apart from failed ones", async () => {
+  const { run_id } = await dispatch();
+  const { callback_token } = lastInputs();
+  const update = (body) => call("POST", "/ingest/update", { run_id, ...body }, callback_token);
+  await update({ event: "tracks_expanded", total_tracks: 3, items: [1, 2, 3].map((i) => ({ track_index: i, url: `u${i}` })) });
+  await update({ event: "item_ended", track_index: 1, status: "failed", error: "HTTP Error 500" });
+  await update({ event: "item_ended", track_index: 2, status: "skipped_unavailable", error: "Private video" });
+  await update({ event: "run_ended" });
+  assert.deepEqual((await call("GET", "/ingest/status")).items.map((item) => item.status), ["failed", "skipped_unavailable", "not_started"]);
 });

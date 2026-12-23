@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <!-- csp -->
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <title>Trove</title>
   <meta name="description" content="Personal music and video library">
   <meta name="theme-color" content="#fbf9f6">
@@ -18,77 +18,79 @@
 </head>
 <body>
   <!-- icons -->
-  <div class="mx-auto flex h-[100dvh] max-w-6xl flex-col gap-1.5 px-2.5 py-1.5 sm:gap-2 sm:px-4 sm:py-2">
+  <div class="page">
+    <div class="page-top">
     <header class="flex shrink-0 items-center justify-between gap-2 rounded-xl border border-line bg-surface px-3 py-1.5 shadow-sm sm:px-4 sm:py-2">
       <h1 class="text-base font-bold tracking-tight text-heading sm:text-lg">Trove</h1>
-      <p id="stats" class="truncate rounded-lg border border-line bg-subtle px-2 py-1 font-mono text-[11px] text-muted sm:text-xs"></p>
+      <p id="stats" class="hidden truncate sm:block rounded-lg border border-line bg-subtle px-2 py-1 font-mono text-[11px] text-muted sm:text-xs"></p>
       <div class="flex items-center gap-1.5">
-        <button id="import-btn" type="button" class="btn-tool w-8 px-0 btn-primary" title="Download from YouTube" aria-label="Download from YouTube"><i data-icon="download" class="w-4 h-4"></i></button>
-        <button id="activity-btn" type="button" class="btn-tool w-8 px-0 relative hidden sm:inline-flex" title="Activity" aria-label="Activity"><i data-icon="activity" class="w-4 h-4"></i><span data-ingest-dot hidden class="absolute -right-0.5 -top-0.5 h-2 w-2 animate-pulse rounded-full bg-busy"></span></button>
-        <button id="playlists-btn" type="button" class="btn-tool w-8 px-0" title="Playlists and queue" aria-label="Playlists and queue"><i data-icon="list-music" class="w-4 h-4"></i></button>
-        <button id="menu-btn" type="button" class="btn-tool w-8 px-0 relative" title="Menu" aria-label="Menu"><i data-icon="menu" class="w-4 h-4"></i><span data-ingest-dot hidden class="absolute -right-0.5 -top-0.5 h-2 w-2 animate-pulse rounded-full bg-busy sm:hidden"></span></button>
+        <button id="import-btn" type="button" class="btn-tool btn-square btn-primary" title="Download from YouTube" aria-label="Download from YouTube"><i data-icon="download" class="w-4 h-4"></i></button>
+        <button id="activity-btn" type="button" class="btn-tool btn-square relative" title="Activity" aria-label="Activity"><i data-icon="activity" class="w-4 h-4"></i><span data-ingest-dot hidden class="absolute -right-0.5 -top-0.5 h-2 w-2 animate-pulse rounded-full bg-busy"></span></button>
+        <button id="playlists-btn" type="button" class="btn-tool btn-square" title="Playlists and queue" aria-label="Playlists and queue"><i data-icon="list-music" class="w-4 h-4"></i></button>
+        <button id="menu-btn" type="button" class="btn-tool btn-square" title="Menu" aria-label="Menu"><i data-icon="menu" class="w-4 h-4"></i></button>
         <div id="main-menu" popover role="menu" class="menu">
           <button type="button" class="menu-item" role="menuitemradio" aria-checked="false" id="theme-btn"><i data-icon="moon" class="w-4 h-4 text-muted"></i><span>Dark theme</span><i data-icon="check" class="check"></i></button>
-          <button type="button" class="menu-item" role="menuitem" data-open="activity"><i data-icon="activity" class="w-4 h-4 text-muted"></i><span>Activity</span></button>
           <button type="button" class="menu-item" role="menuitem" id="refresh-btn"><i data-icon="refresh-cw" class="w-4 h-4 text-muted"></i><span>Refresh library</span></button>
           <button type="button" class="menu-item" role="menuitem" data-open="settings"><i data-icon="settings" class="w-4 h-4 text-muted"></i><span>Settings</span></button>
         </div>
       </div>
     </header>
-
-    <main class="flex min-h-0 flex-1 flex-col gap-1.5 sm:gap-2">
       <div class="flex shrink-0 items-center justify-between gap-1.5 sm:gap-2">
-        <div class="relative min-w-0 flex-1 sm:max-w-72">
+        <div class="relative min-w-0 flex-1 sm:max-w-80">
           <i data-icon="search" class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-faint"></i>
-          <input id="search" type="search" placeholder="Search songs…" aria-label="Search songs" autocomplete="off" enterkeyhint="search" class="input h-8 rounded-lg py-1 pl-8 sm:text-sm [&::-webkit-search-cancel-button]:hidden">
-          <button id="search-clear" type="button" hidden class="btn-icon absolute right-0 top-0 h-8 w-8" title="Clear search" aria-label="Clear search"><i data-icon="x" class="w-3.5 h-3.5"></i></button>
+          <input id="search" type="search" placeholder="Search songs…" aria-label="Search songs" autocomplete="off" enterkeyhint="search" class="input search rounded-lg py-1 pl-8 sm:text-sm [&::-webkit-search-cancel-button]:hidden">
+          <button id="search-clear" type="button" hidden class="btn-icon absolute right-0 top-0 h-full w-9" title="Clear search" aria-label="Clear search"><i data-icon="x" class="w-3.5 h-3.5"></i></button>
         </div>
         <div class="flex shrink-0 items-center gap-1.5 sm:gap-2">
           <button id="filter-btn" type="button" class="btn-tool" aria-label="Filter by type" title="Filter by type"><i data-icon="layers" class="w-3.5 h-3.5 text-muted"></i><span id="filter-label" class="hidden sm:inline">All</span></button>
           <div id="filter-menu" popover role="menu" class="menu"><div class="menu-title">Show</div>
-            <button type="button" class="menu-item" role="menuitemradio" aria-checked="false" data-filter="all"><i data-icon="layers" class="w-4 h-4 text-muted"></i><span>All files</span><i data-icon="check" class="check"></i></button><button type="button" class="menu-item" role="menuitemradio" aria-checked="false" data-filter="music"><i data-icon="music" class="w-4 h-4 text-muted"></i><span>Music</span><i data-icon="check" class="check"></i></button><button type="button" class="menu-item" role="menuitemradio" aria-checked="false" data-filter="video"><i data-icon="video" class="w-4 h-4 text-muted"></i><span>Video</span><i data-icon="check" class="check"></i></button><button type="button" class="menu-item" role="menuitemradio" aria-checked="false" data-filter="document"><i data-icon="file-text" class="w-4 h-4 text-muted"></i><span>Documents</span><i data-icon="check" class="check"></i></button><button type="button" class="menu-item" role="menuitemradio" aria-checked="false" data-filter="image"><i data-icon="image" class="w-4 h-4 text-muted"></i><span>Images</span><i data-icon="check" class="check"></i></button><button type="button" class="menu-item" role="menuitemradio" aria-checked="false" data-filter="other"><i data-icon="file" class="w-4 h-4 text-muted"></i><span>Other</span><i data-icon="check" class="check"></i></button>
+            <button type="button" class="menu-item" role="menuitemradio" aria-checked="false" data-filter="all"><i data-icon="layers" class="w-4 h-4 text-muted"></i><span>All files</span><i data-icon="check" class="check"></i></button><button type="button" class="menu-item" role="menuitemradio" aria-checked="false" data-filter="music"><i data-icon="music" class="w-4 h-4 text-muted"></i><span>Music</span><i data-icon="check" class="check"></i></button><button type="button" class="menu-item" role="menuitemradio" aria-checked="false" data-filter="video"><i data-icon="video" class="w-4 h-4 text-muted"></i><span>Video</span><i data-icon="check" class="check"></i></button><button type="button" class="menu-item" role="menuitemradio" aria-checked="false" data-filter="document"><i data-icon="file-text" class="w-4 h-4 text-muted"></i><span>Documents</span><i data-icon="check" class="check"></i></button><button type="button" class="menu-item" role="menuitemradio" aria-checked="false" data-filter="image"><i data-icon="image" class="w-4 h-4 text-muted"></i><span>Images</span><i data-icon="check" class="check"></i></button><button type="button" class="menu-item" role="menuitemradio" aria-checked="false" data-filter="other"><i data-icon="file" class="w-4 h-4 text-muted"></i><span>Other</span><i data-icon="check" class="check"></i></button><button id="saved-item" type="button" class="menu-item border-t border-line" role="menuitemcheckbox" aria-checked="false"><i data-icon="cloud-download" class="w-4 h-4 text-muted"></i><span>Only on this device</span><i data-icon="check" class="check"></i></button>
           </div>
           <button id="sort-btn" type="button" class="btn-tool" aria-label="Sort" title="Sort"><i data-icon="arrow-up-down" class="w-3.5 h-3.5 text-muted"></i><span id="sort-label" class="hidden sm:inline">Name</span></button>
           <div id="sort-menu" popover role="menu" class="menu"><div class="menu-title">Sort by</div>
             <button type="button" class="menu-item" role="menuitemradio" aria-checked="false" data-sort="date-desc"><i data-icon="calendar-arrow-down" class="w-4 h-4 text-muted"></i><span>Recently added</span><i data-icon="check" class="check"></i></button><button type="button" class="menu-item" role="menuitemradio" aria-checked="false" data-sort="date-asc"><i data-icon="calendar-arrow-up" class="w-4 h-4 text-muted"></i><span>Oldest first</span><i data-icon="check" class="check"></i></button><button type="button" class="menu-item" role="menuitemradio" aria-checked="false" data-sort="name-asc"><i data-icon="arrow-down-a-z" class="w-4 h-4 text-muted"></i><span>Name (A to Z)</span><i data-icon="check" class="check"></i></button><button type="button" class="menu-item" role="menuitemradio" aria-checked="false" data-sort="name-desc"><i data-icon="arrow-down-z-a" class="w-4 h-4 text-muted"></i><span>Name (Z to A)</span><i data-icon="check" class="check"></i></button><button type="button" class="menu-item" role="menuitemradio" aria-checked="false" data-sort="size-desc"><i data-icon="arrow-down-wide-narrow" class="w-4 h-4 text-muted"></i><span>Largest first</span><i data-icon="check" class="check"></i></button><button type="button" class="menu-item" role="menuitemradio" aria-checked="false" data-sort="size-asc"><i data-icon="arrow-down-narrow-wide" class="w-4 h-4 text-muted"></i><span>Smallest first</span><i data-icon="check" class="check"></i></button>
           </div>
-          <button id="view-btn" type="button" class="btn-tool w-8 px-0" title="Show folders" aria-label="Show folders"><i data-icon="folder-tree" class="w-4 h-4"></i></button>
-          <button id="saved-btn" type="button" class="btn-tool" aria-pressed="false" aria-label="Show downloaded songs only" title="Show downloaded songs only"><i data-icon="cloud-download" class="w-3.5 h-3.5 text-muted"></i><span class="hidden sm:inline">Downloaded</span></button>
+          <button id="view-btn" type="button" class="btn-tool btn-square" title="Show folders" aria-label="Show folders"><i data-icon="folder-tree" class="w-4 h-4"></i></button>
+          <button id="saved-btn" type="button" class="btn-tool hidden sm:inline-flex" aria-pressed="false" aria-label="Show downloaded songs only" title="Show downloaded songs only"><i data-icon="cloud-download" class="w-3.5 h-3.5 text-muted"></i><span>Downloaded</span></button>
         </div>
       </div>
+    </div>
 
-      <nav id="breadcrumbs" aria-label="Folder" class="no-scrollbar flex shrink-0 items-center gap-0.5 overflow-x-auto rounded-lg border border-line bg-subtle px-2 py-0.5 text-xs font-medium text-muted"></nav>
+    <main class="flex min-h-0 flex-1 flex-col gap-1.5 sm:gap-2">
+      <nav id="breadcrumbs" aria-label="Folder" class="no-scrollbar flex shrink-0 items-center gap-0.5 overflow-x-auto rounded-lg border border-line bg-subtle px-2 py-0.5 text-xs font-medium text-muted" hidden></nav>
 
       <section aria-label="Library" class="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-sm">
         <div id="pull" aria-hidden="true" class="pointer-events-none absolute left-1/2 top-2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-line bg-raised px-3.5 py-1.5 text-[11px] font-semibold text-muted opacity-0 shadow-lg"><i data-icon="refresh-cw" class="w-3.5 h-3.5"></i><span></span></div>
         <div id="library-notice" hidden role="status" class="flex shrink-0 items-center justify-between gap-3 border-b border-line bg-bad/10 px-4 py-2 text-xs text-bad"><span></span><button type="button" class="font-bold underline">Try again</button></div>
-        <div id="library-list" class="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-24" tabindex="-1"></div>
+        <div id="library-list" class="min-h-0 flex-1 overflow-y-auto overscroll-contain" tabindex="-1"></div>
         <div id="library-empty" hidden class="absolute inset-0 flex flex-col items-center justify-center gap-2 p-8 text-center"></div>
       </section>
     </main>
 
-    <footer class="flex shrink-0 items-center justify-center gap-2 text-[10px] text-faint"><span id="footer-status" role="status">Ready</span><span aria-hidden="true">•</span><button id="version-btn" type="button" class="font-mono font-semibold hover:underline" title="Check for updates"></button></footer>
+    <aside id="bar" hidden aria-label="Player" class="bar">
+      <div id="bar-content" class="flex items-center gap-2 sm:gap-4">
+        <button id="bar-open" type="button" class="relative flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-subtle text-muted" aria-label="Open player" title="Open player"><i data-icon="music" class="w-5 h-5"></i><img id="bar-cover" alt="" hidden class="absolute inset-0 h-full w-full object-cover"></button>
+        <div class="min-w-0 flex-1">
+          <div class="flex cursor-pointer items-baseline gap-2"><span id="bar-title" class="truncate text-sm font-semibold text-heading"></span><span id="bar-artist" class="hidden shrink truncate text-xs text-faint sm:inline"></span></div>
+          <div class="flex items-center gap-2 font-mono text-[11px] text-faint" data-no-swipe><span id="bar-time">0:00</span><input id="bar-seek" type="range" min="0" max="100" step="any" value="0" class="slider !h-5" aria-label="Position"><span id="bar-duration">0:00</span></div>
+        </div>
+        <div class="flex shrink-0 items-center">
+          <button id="bar-prev" type="button" class="btn-icon hidden xs:inline-flex" title="Previous song" aria-label="Previous song"><i data-icon="skip-back" class="w-4 h-4"></i></button>
+          <button id="bar-play" type="button" class="btn-play inline-flex h-11 w-11 items-center justify-center rounded-full bg-primary text-on-primary shadow-sm" title="Play" aria-label="Play"><i data-icon="play" class="w-4 h-4"></i></button>
+          <button id="bar-next" type="button" class="btn-icon" title="Next song" aria-label="Next song"><i data-icon="skip-forward" class="w-4 h-4"></i></button>
+          <button id="bar-like" type="button" class="btn-icon like hidden sm:inline-flex" title="Like" aria-label="Like" aria-pressed="false"><i data-icon="heart" class="w-4 h-4"></i></button>
+          <button id="bar-expand" type="button" class="btn-icon hidden sm:inline-flex" title="Open player" aria-label="Open player"><i data-icon="chevron-up" class="w-5 h-5"></i></button>
+        </div>
+      </div>
+    </aside>
+
+    <footer class="page-foot hidden shrink-0 items-center justify-center gap-2 text-[10px] text-faint sm:flex"><span id="footer-status" role="status">Ready</span><span aria-hidden="true">•</span><button id="version-btn" type="button" class="font-mono font-semibold hover:underline" title="Check for updates"></button></footer>
   </div>
 
-  <aside id="bar" hidden aria-label="Player" class="fixed inset-x-0 bottom-[max(1rem,env(safe-area-inset-bottom))] z-40 mx-auto w-[calc(100%-1.25rem)] max-w-4xl rounded-2xl border border-line bg-raised px-3 py-2 shadow-[0_8px_30px_rgb(0,0,0,0.16)] sm:px-4">
-    <div id="bar-content" class="flex items-center gap-2 sm:gap-4">
-      <button id="bar-open" type="button" class="relative flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-subtle text-muted" aria-label="Open player" title="Open player"><i data-icon="music" class="w-5 h-5"></i><img id="bar-cover" alt="" hidden class="absolute inset-0 h-full w-full object-cover"></button>
-      <div class="min-w-0 flex-1">
-        <div class="flex cursor-pointer items-baseline gap-2"><span id="bar-title" class="truncate text-sm font-semibold text-heading"></span><span id="bar-artist" class="hidden shrink truncate text-xs text-faint sm:inline"></span></div>
-        <div class="flex items-center gap-2 font-mono text-[11px] text-faint" data-no-swipe><span id="bar-time">0:00</span><input id="bar-seek" type="range" min="0" max="100" step="any" value="0" class="slider !h-4" aria-label="Position"><span id="bar-duration">0:00</span></div>
-      </div>
-      <div class="flex shrink-0 items-center">
-        <button id="bar-prev" type="button" class="btn-icon hidden xs:inline-flex" title="Previous song" aria-label="Previous song"><i data-icon="skip-back" class="w-4 h-4"></i></button>
-        <button id="bar-play" type="button" class="inline-flex h-10 w-10 items-center justify-center rounded-full bg-primary text-on-primary shadow-sm" title="Play" aria-label="Play"><i data-icon="play" class="w-4 h-4"></i></button>
-        <button id="bar-next" type="button" class="btn-icon" title="Next song" aria-label="Next song"><i data-icon="skip-forward" class="w-4 h-4"></i></button>
-        <button id="bar-like" type="button" class="btn-icon like hidden sm:inline-flex" title="Like" aria-label="Like" aria-pressed="false"><i data-icon="heart" class="w-4 h-4"></i></button>
-        <button id="bar-expand" type="button" class="btn-icon hidden sm:inline-flex" title="Open player" aria-label="Open player"><i data-icon="chevron-up" class="w-5 h-5"></i></button>
-      </div>
-    </div>
-  </aside>
+
 
   <dialog id="player" class="sheet sheet-full" aria-labelledby="player-title">
-    <div id="player-top" class="mx-auto flex w-full max-w-4xl shrink-0 items-center justify-between px-4 pb-2 pt-[max(1rem,env(safe-area-inset-top))]">
+    <div id="player-top" class="mx-auto flex w-full max-w-4xl shrink-0 items-center justify-between gap-2">
       <div class="min-w-0"><p class="text-[11px] font-bold uppercase tracking-wider text-faint">Now playing</p><p id="player-source" class="truncate font-mono text-xs text-muted"></p></div>
       <div class="flex shrink-0 items-center gap-1">
         <button id="pip-btn" type="button" class="btn-icon" title="Picture in picture" aria-label="Picture in picture" hidden><i data-icon="picture-in-picture" class="w-5 h-5"></i></button>
@@ -96,13 +98,13 @@
         <button id="player-close" type="button" class="btn-icon" title="Close player" aria-label="Close player" data-close><i data-icon="chevron-down" class="w-6 h-6"></i></button>
       </div>
     </div>
-    <div id="stage" class="mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col items-center justify-center gap-3 px-4 text-center">
-      <div id="cover-stage" class="relative flex min-h-0 w-full flex-1 select-none items-center justify-center">
-        <div class="relative flex aspect-square max-h-full w-[min(72vw,42vh)] items-center justify-center overflow-hidden rounded-2xl border border-line bg-subtle text-faint shadow-2xl"><i data-icon="music" class="h-16 w-16"></i><img id="player-cover" alt="" hidden class="absolute inset-0 h-full w-full object-cover" draggable="false"></div>
+    <div id="stage" class="mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col items-center justify-center px-4 text-center">
+      <div id="cover-stage" class="cover-stage">
+        <div class="cover-art"><i data-icon="music" class="h-16 w-16"></i><img id="player-cover" alt="" hidden class="absolute inset-0 h-full w-full object-cover" draggable="false"></div>
         <span id="skip-hint" aria-hidden="true" class="pointer-events-none absolute rounded-full bg-black/60 px-4 py-2 font-mono text-sm font-bold text-white opacity-0"></span>
       </div>
       <video id="video" hidden playsinline class="min-h-0 w-full flex-1 rounded-2xl bg-black object-contain"></video>
-      <div id="lyrics-stage" hidden class="flex min-h-0 w-full max-w-2xl flex-1 flex-col">
+      <div id="lyrics-stage" hidden class="lyrics-stage flex min-h-0 w-full max-w-2xl flex-1 flex-col">
         <div class="flex shrink-0 flex-wrap items-center justify-between gap-1.5 pb-1">
           <div class="flex items-center gap-1.5">
             <div class="tabs !p-0.5" role="group" aria-label="Lyrics source"><button type="button" class="tab" data-engine="standard">YouTube</button><button type="button" class="tab" data-engine="gemini">AI</button></div>
@@ -114,41 +116,41 @@
             <button id="lyrics-copy" type="button" class="btn-icon h-8 w-8" title="Copy lyrics" aria-label="Copy lyrics"><i data-icon="copy" class="w-4 h-4"></i></button><button id="lyrics-refresh" type="button" class="btn-icon h-8 w-8" title="Search again" aria-label="Search again"><i data-icon="refresh-cw" class="w-4 h-4"></i></button>
           </div>
         </div>
-        <div id="lyrics" class="no-scrollbar fade-y relative min-h-0 flex-1 overflow-y-auto overscroll-contain py-[18vh]" data-no-swipe></div>
+        <div id="lyrics" class="no-scrollbar fade-y relative min-h-0 flex-1 overflow-y-auto overscroll-contain" data-no-swipe></div>
       </div>
-      <div class="w-full shrink-0"><h2 id="player-title" class="truncate text-lg font-bold text-heading sm:text-2xl"></h2><p id="player-artist" class="truncate text-sm text-muted"></p></div>
-      <button id="lyrics-btn" type="button" aria-pressed="false" class="btn min-h-[32px] rounded-full py-1"><i data-icon="mic-vocal" class="w-3.5 h-3.5"></i><span>Lyrics</span></button>
     </div>
-    <div class="mx-auto flex w-full max-w-2xl shrink-0 flex-col gap-2 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-2 sm:gap-3 sm:pb-6">
+    <div id="player-controls">
+      <div class="player-names min-w-0 text-center"><h2 id="player-title"></h2><p id="player-artist" class="truncate text-sm text-muted"></p></div>
       <div class="flex items-center justify-between">
         <button id="player-like" type="button" class="btn-icon like" title="Like" aria-label="Like" aria-pressed="false"><i data-icon="heart" class="w-5 h-5"></i></button>
-        <button id="loop-btn" type="button" class="btn min-h-[34px] rounded-full font-mono" aria-pressed="false" title="Repeat a part of the song ([ start, ] end, \ clear)"><i data-icon="repeat" class="w-3.5 h-3.5"></i><span>A-B</span></button>
+        <button id="lyrics-btn" type="button" aria-pressed="false" class="btn rounded-full"><i data-icon="mic-vocal" class="w-3.5 h-3.5"></i><span>Lyrics</span></button>
+        <button id="loop-btn" type="button" class="btn rounded-full font-mono" aria-pressed="false" title="Repeat a part of the song ([ start, ] end, \ clear)"><i data-icon="repeat" class="w-3.5 h-3.5"></i><span>A-B</span></button>
         <button id="sleep-btn" type="button" class="btn-icon w-auto min-w-[2.5rem] gap-1 px-2 font-mono text-xs" title="Sleep timer" aria-label="Sleep timer"><i data-icon="moon" class="w-5 h-5"></i><span id="sleep-label"></span></button>
         <div id="sleep-menu" popover role="menu" class="menu"><div class="menu-title">Sleep timer</div><button type="button" class="menu-item" role="menuitemradio" data-sleep="0"><span>Off</span><i data-icon="check" class="check"></i></button><button type="button" class="menu-item" role="menuitemradio" data-sleep="15"><span>15 minutes</span><i data-icon="check" class="check"></i></button><button type="button" class="menu-item" role="menuitemradio" data-sleep="30"><span>30 minutes</span><i data-icon="check" class="check"></i></button><button type="button" class="menu-item" role="menuitemradio" data-sleep="45"><span>45 minutes</span><i data-icon="check" class="check"></i></button><button type="button" class="menu-item" role="menuitemradio" data-sleep="60"><span>60 minutes</span><i data-icon="check" class="check"></i></button><button type="button" class="menu-item" role="menuitemradio" data-sleep="track"><span>End of song</span><i data-icon="check" class="check"></i></button></div>
       </div>
       <div class="relative"><div id="loop-range" hidden class="pointer-events-none absolute top-1/2 h-3 -translate-y-1/2 rounded border-x-2 border-good bg-good/30"></div><input id="player-seek" type="range" min="0" max="100" step="any" value="0" class="slider" aria-label="Position"><div class="flex justify-between font-mono text-xs text-faint"><span id="player-time">0:00</span><span id="player-duration">0:00</span></div></div>
       <div class="flex items-center justify-between">
-        <button id="shuffle-btn" type="button" class="btn-icon h-11 w-11" title="Shuffle" aria-label="Shuffle" aria-pressed="false"><i data-icon="shuffle" class="w-5 h-5"></i></button><button id="player-prev" type="button" class="btn-icon h-12 w-12" title="Previous song" aria-label="Previous song"><i data-icon="skip-back" class="w-6 h-6"></i></button><button id="player-play" type="button" class="inline-flex h-16 w-16 items-center justify-center rounded-full bg-primary text-on-primary shadow-lg" title="Play" aria-label="Play"><i data-icon="play" class="w-7 h-7"></i></button><button id="player-next" type="button" class="btn-icon h-12 w-12" title="Next song" aria-label="Next song"><i data-icon="skip-forward" class="w-6 h-6"></i></button><button id="repeat-btn" type="button" class="btn-icon h-11 w-11" title="Repeat" aria-label="Repeat" aria-pressed="false"><i data-icon="repeat" class="w-5 h-5"></i></button>
+        <button id="shuffle-btn" type="button" class="btn-icon h-11 w-11" title="Shuffle" aria-label="Shuffle" aria-pressed="false"><i data-icon="shuffle" class="w-5 h-5"></i></button><button id="player-prev" type="button" class="btn-icon h-12 w-12" title="Previous song" aria-label="Previous song"><i data-icon="skip-back" class="w-6 h-6"></i></button><button id="player-play" type="button" class="btn-play inline-flex h-16 w-16 items-center justify-center rounded-full bg-primary text-on-primary shadow-lg" title="Play" aria-label="Play"><i data-icon="play" class="w-7 h-7"></i></button><button id="player-next" type="button" class="btn-icon h-12 w-12" title="Next song" aria-label="Next song"><i data-icon="skip-forward" class="w-6 h-6"></i></button><button id="repeat-btn" type="button" class="btn-icon h-11 w-11" title="Repeat" aria-label="Repeat" aria-pressed="false"><i data-icon="repeat" class="w-5 h-5"></i></button>
       </div>
-      <div class="flex items-center justify-between gap-1.5 border-t border-line pt-3">
-        <button id="queue-btn" type="button" class="btn px-3" title="Queue" aria-label="Queue"><i data-icon="list-music" class="w-4 h-4"></i><span class="hidden sm:inline">Queue</span></button>
-        <button id="save-btn" type="button" class="btn px-3"><i data-icon="bookmark-plus" class="w-4 h-4"></i><span>Save</span></button>
-        <button id="related-btn" type="button" class="btn px-3"><i data-icon="sparkles" class="w-4 h-4"></i><span>Related</span></button>
-        <button id="effects-btn" type="button" class="btn px-3" title="Equalizer" aria-label="Equalizer"><i data-icon="sliders-vertical" class="w-4 h-4"></i><span id="effects-label" class="hidden xs:inline">EQ</span></button>
-        <button id="volume-btn" type="button" class="btn px-3" title="Volume" aria-label="Volume"><i data-icon="volume-2" class="w-4 h-4"></i><span id="volume-label" class="hidden font-mono xs:inline">100%</span></button>
+      <div class="grid grid-cols-5 gap-1 border-t border-line pt-2">
+        <button id="queue-btn" type="button" class="btn-stack"><i data-icon="list-music" class="w-5 h-5"></i><span>Queue</span></button>
+        <button id="save-btn" type="button" class="btn-stack"><i data-icon="bookmark-plus" class="w-5 h-5"></i><span>Save</span></button>
+        <button id="related-btn" type="button" class="btn-stack"><i data-icon="sparkles" class="w-5 h-5"></i><span>Related</span></button>
+        <button id="effects-btn" type="button" class="btn-stack" title="Equalizer"><i data-icon="sliders-vertical" class="w-5 h-5"></i><span id="effects-label">EQ</span></button>
+        <button id="volume-btn" type="button" class="btn-stack" title="Volume" aria-label="Volume"><i data-icon="volume-2" class="w-5 h-5"></i><span id="volume-label">100%</span></button>
         <div id="volume-menu" popover class="menu w-56"><div class="flex items-center gap-2 px-3 py-1"><button id="mute-btn" type="button" class="btn-icon h-8 w-8" aria-label="Mute" title="Mute"><i data-icon="volume-2" class="w-4 h-4"></i></button><input id="volume" type="range" min="0" max="1" step="0.01" class="slider" aria-label="Volume"></div></div>
       </div>
     </div>
   </dialog>
 
-  <dialog id="playlists-sheet" class="sheet" aria-labelledby="playlists-title">
+  <dialog id="playlists-sheet" class="sheet sheet-tall" aria-labelledby="playlists-title">
     <header class="sheet-head">
       <span class="sheet-icon"><i data-icon="list-music" class="w-5 h-5"></i></span>
       <div class="min-w-0 flex-1"><h2 id="playlists-title" class="sheet-title">Queue and playlists</h2><p id="playlists-subtitle" class="truncate text-[11px] text-faint">Synced between your devices</p></div>
       <button type="button" data-close class="btn-icon -mr-2" title="Close" aria-label="Close"><i data-icon="x" class="w-5 h-5"></i></button>
     </header>
     <div class="flex shrink-0 items-center gap-2 border-b border-line px-4 py-3 sm:px-6"><div class="tabs flex-1" role="tablist"><button type="button" role="tab" class="tab" data-tab="queue">Up next <span id="queue-count" class="pill"></span></button><button type="button" role="tab" class="tab" data-tab="playlists">Playlists <span id="playlists-count" class="pill"></span></button></div></div>
-    <div id="playlists-body" class="flex min-h-[50dvh] flex-1 flex-col overflow-hidden"></div>
+    <div id="playlists-body" class="flex min-h-0 flex-1 flex-col overflow-hidden"></div>
   </dialog>
 
   <dialog id="picker-sheet" class="sheet !max-w-md" aria-labelledby="picker-title">
@@ -158,7 +160,7 @@
       <button type="button" data-close class="btn-icon -mr-2" title="Close" aria-label="Close"><i data-icon="x" class="w-5 h-5"></i></button>
     </header>
     <div id="picker-body" class="sheet-body flex flex-col gap-2"></div>
-    <form id="picker-form" class="flex shrink-0 gap-2 border-t border-line p-4 sm:px-6"><input id="picker-name" class="input" maxlength="200" placeholder="New playlist name" aria-label="New playlist name" required><button class="btn btn-primary shrink-0"><i data-icon="plus" class="w-4 h-4"></i>Create</button></form>
+    <form id="picker-form" class="flex shrink-0 gap-2 border-t border-line p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6"><input id="picker-name" class="input" maxlength="200" placeholder="New playlist name" aria-label="New playlist name" required><button class="btn btn-primary shrink-0"><i data-icon="plus" class="w-4 h-4"></i>Create</button></form>
   </dialog>
 
   <dialog id="track-sheet" class="sheet !max-w-md" aria-labelledby="track-title">
@@ -167,18 +169,18 @@
       <div class="min-w-0 flex-1"><h2 id="track-title" class="sheet-title">Song</h2><p id="track-subtitle" class="truncate text-[11px] text-faint"></p></div>
       <button type="button" data-close class="btn-icon -mr-2" title="Close" aria-label="Close"><i data-icon="x" class="w-5 h-5"></i></button>
     </header>
-    <div id="track-actions" class="shrink-0 overflow-y-auto py-2 text-sm" role="menu"></div>
+    <div id="track-actions" class="min-h-0 overflow-y-auto pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] text-sm" role="menu"></div>
   </dialog>
 
-  <dialog id="related-sheet" class="sheet" aria-labelledby="related-title">
+  <dialog id="related-sheet" class="sheet sheet-tall" aria-labelledby="related-title">
     <header class="sheet-head">
       <span class="sheet-icon"><i data-icon="sparkles" class="w-5 h-5"></i></span>
       <div class="min-w-0 flex-1"><h2 id="related-title" class="sheet-title">Related</h2><p id="related-subtitle" class="truncate text-[11px] text-faint"></p></div>
       <button id="related-refresh" type="button" class="btn-icon" title="Search again" aria-label="Search again"><i data-icon="refresh-cw" class="w-4 h-4"></i></button><button type="button" data-close class="btn-icon -mr-2" title="Close" aria-label="Close"><i data-icon="x" class="w-5 h-5"></i></button>
     </header>
     <div class="flex shrink-0 items-center gap-2 border-b border-line px-4 py-3 sm:px-6"><button id="related-back" type="button" hidden class="btn px-3"><i data-icon="arrow-left" class="w-4 h-4"></i>Back</button><div id="related-tabs" class="tabs flex-1" role="tablist"><button type="button" role="tab" class="tab" data-tab="videos">Songs</button><button type="button" role="tab" class="tab" data-tab="playlists">Playlists</button></div></div>
-    <div id="related-body" class="sheet-body min-h-[45dvh]"></div>
-    <div id="related-footer" hidden class="flex shrink-0 items-center justify-between gap-2 border-t border-line px-4 py-3 sm:px-6"><button id="related-all" type="button" class="btn">Select all</button><button id="related-download" type="button" class="btn btn-primary"><i data-icon="download" class="w-4 h-4"></i><span></span></button></div>
+    <div id="related-body" class="sheet-body"></div>
+    <div id="related-footer" hidden class="flex shrink-0 items-center justify-between gap-2 border-t border-line px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6"><button id="related-all" type="button" class="btn">Select all</button><button id="related-download" type="button" class="btn btn-primary"><i data-icon="download" class="w-4 h-4"></i><span></span></button></div>
   </dialog>
 
   <dialog id="import-sheet" class="sheet" aria-labelledby="import-title">
@@ -188,7 +190,7 @@
       <button type="button" data-close class="btn-icon -mr-2" title="Close" aria-label="Close"><i data-icon="x" class="w-5 h-5"></i></button>
     </header>
     <form id="import-form" class="sheet-body flex flex-col gap-4">
-      <div class="flex flex-col gap-1.5"><div class="flex items-center justify-between"><label for="import-links" class="label">Links</label><button id="import-file-btn" type="button" class="text-xs font-semibold text-accent hover:underline">Open a text file</button><input id="import-file" type="file" accept=".txt,text/plain" hidden></div><textarea id="import-links" rows="5" spellcheck="false" autocapitalize="off" class="input font-mono" placeholder="One link per line"></textarea><p id="import-count" class="hint" role="status">Links can point to a song, a video or a whole playlist.</p></div>
+      <div class="flex flex-col gap-1.5"><div class="flex items-center justify-between"><label for="import-links" class="label">Links</label><div class="-my-2 flex gap-1"><button id="import-paste" type="button" class="btn-link">Paste</button><button id="import-file-btn" type="button" class="btn-link">Open a file</button></div><input id="import-file" type="file" accept=".txt,text/plain" hidden></div><textarea id="import-links" rows="5" spellcheck="false" autocapitalize="off" class="input font-mono" placeholder="One link per line"></textarea><p id="import-count" class="hint" role="status">Links can point to a song, a video or a whole playlist.</p></div>
       <div class="flex items-center justify-between gap-3"><span class="label">Format</span><div class="tabs" role="group" aria-label="Format"><button type="button" class="tab" data-format="m4a" aria-pressed="true">Audio</button><button type="button" class="tab" data-format="mp4" aria-pressed="false">Video</button></div></div>
       <div class="flex items-center justify-between gap-3"><label for="import-playlist" class="label">Add to playlist</label><select id="import-playlist" class="input max-w-[60%] font-medium"></select></div>
       <input id="import-new-playlist" hidden class="input" maxlength="200" placeholder="New playlist name" aria-label="New playlist name">
@@ -198,13 +200,13 @@
     </form>
   </dialog>
 
-  <dialog id="activity-sheet" class="sheet" aria-labelledby="activity-title">
+  <dialog id="activity-sheet" class="sheet sheet-tall" aria-labelledby="activity-title">
     <header class="sheet-head">
       <span class="sheet-icon"><i data-icon="activity" class="w-5 h-5"></i></span>
       <div class="min-w-0 flex-1"><h2 id="activity-title" class="sheet-title">Activity</h2><p id="activity-subtitle" class="truncate text-[11px] text-faint">Downloads on GitHub Actions</p></div>
       <button type="button" data-close class="btn-icon -mr-2" title="Close" aria-label="Close"><i data-icon="x" class="w-5 h-5"></i></button>
     </header>
-    <div id="activity-body" class="sheet-body min-h-[50dvh]"></div>
+    <div id="activity-body" class="sheet-body"></div>
   </dialog>
 
   <dialog id="effects-sheet" class="sheet" aria-labelledby="effects-title">
@@ -252,11 +254,12 @@
         </div></section>
       <section class="flex flex-col gap-3 border-t border-line pt-5"><h3 class="section-title">Storage on this device</h3>
         <label class="card flex cursor-pointer items-start gap-2.5 p-3"><input id="set-autosave" type="checkbox" class="mt-0.5 h-4 w-4 accent-accent"><span class="flex flex-col"><span class="label">Keep songs you listen to</span><span class="hint">Saves them on Wi-Fi so they start at once and work offline. The oldest make room for new ones.</span></span></label>
-        <div class="flex items-center gap-3"><label for="set-limit" class="label shrink-0">Space for these</label><input id="set-limit" type="range" min="250" max="5000" step="250" class="slider"><span id="set-limit-label" class="w-16 text-right font-mono text-xs text-muted"></span></div>
+        <div class="flex items-center gap-3"><label for="set-limit" class="label shrink-0">Space for these</label><input id="set-limit" type="range" min="250" max="5000" step="250" class="slider"><span id="set-limit-label" class="w-16 shrink-0 whitespace-nowrap text-right font-mono text-xs text-muted"></span></div>
         <div id="storage-actions" class="flex flex-col divide-y divide-line rounded-xl border border-line"></div></section>
       <section class="flex flex-col gap-3 border-t border-line pt-5"><h3 class="section-title">Playlists backup</h3>
         <div class="flex flex-wrap gap-2"><button id="export-btn" type="button" class="btn"><i data-icon="upload" class="w-4 h-4"></i>Save to a file</button><button id="restore-btn" type="button" class="btn"><i data-icon="download" class="w-4 h-4"></i>Restore from a file</button><input id="restore-file" type="file" accept=".json,application/json" hidden></div></section>
       <section id="stats-section" hidden class="flex flex-col gap-3 border-t border-line pt-5"><h3 class="section-title">Your listening</h3><div id="stats-body" class="text-xs text-muted"></div></section>
+      <section class="flex items-center justify-between gap-3 border-t border-line pt-5"><p class="hint">Trove <span id="settings-version" class="font-mono"></span></p><button id="update-btn" type="button" class="btn">Check for updates</button></section>
     </div>
   </dialog>
 
@@ -269,6 +272,6 @@
     <div class="flex flex-col gap-4 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6"><p id="confirm-text" class="text-sm text-muted"></p><div class="flex justify-end gap-2"><button type="button" data-close class="btn">Cancel</button><button id="confirm-ok" type="button" class="btn btn-primary"></button></div></div>
   </dialog>
 
-  <div id="toast" popover="manual" role="status" class="fixed inset-x-0 bottom-28 top-auto mx-auto w-fit max-w-[92vw] rounded-2xl bg-primary px-5 py-3 text-sm font-semibold text-on-primary shadow-xl [&:popover-open]:flex [&:popover-open]:items-center [&:popover-open]:gap-3"></div>
+  <div id="toast" popover="manual" role="status" class="toast rounded-2xl bg-primary px-5 py-3 text-sm font-semibold text-on-primary shadow-xl [&:popover-open]:flex [&:popover-open]:items-center [&:popover-open]:gap-3"></div>
 </body>
 </html>

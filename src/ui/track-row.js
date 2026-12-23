@@ -16,7 +16,7 @@ export function createRow({ onOpen, trailing = [], like = true }) {
   const row = el("div", { class: "row" });
   const parts = {
     symbol: icon("music", "w-4 h-4"),
-    cover: el("img", { alt: "", hidden: true, loading: "lazy" }),
+    cover: el("img", { alt: "", hidden: true, decoding: "async" }),
     title: el("span", { class: "block truncate text-sm font-semibold text-heading" }),
     meta: el("span", { class: "block truncate text-xs text-faint" }),
     badge: el("span", { class: "pill hidden sm:inline-flex" }),

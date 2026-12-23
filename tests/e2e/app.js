@@ -1,5 +1,6 @@
 import { test as base } from "@playwright/test";
 import worker from "../../workers/index.js";
+import { ensureSchema } from "../../workers/schema.js";
 import { createD1 } from "../worker/d1.js";
 
 export { expect } from "@playwright/test";
@@ -38,6 +39,7 @@ export const test = base.extend({
   hub: async ({ context, songs, seconds, signedIn }, use) => {
     const audio = tone(seconds);
     const env = { DB: createD1(), API_KEY: "test-key", HF_TOKEN: "hf_secret" };
+    await ensureSchema(env.DB);
     const hub = { requests: [], slow: new Set(), missing: new Set(), linkSeconds: 3600, files: songs.map(fileFor), titles: songs, env };
     const realFetch = globalThis.fetch;
     hub.internet = () => new Response("{}", { status: 404 });

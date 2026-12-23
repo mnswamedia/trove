@@ -35,8 +35,7 @@ function startTheme() {
 
 function startHeader() {
   attachMenu($("menu-btn"), $("main-menu"));
-  const open = { activity: openActivity, settings: openSettings };
-  for (const button of document.querySelectorAll("[data-open]")) button.addEventListener("click", () => open[button.dataset.open]());
+  document.querySelector("[data-open=settings]").addEventListener("click", openSettings);
   $("activity-btn").addEventListener("click", openActivity);
   $("import-btn").addEventListener("click", () => openImport());
   $("playlists-btn").addEventListener("click", () => openPlaylists());
@@ -44,7 +43,8 @@ function startHeader() {
   $("related-btn").addEventListener("click", openRelated);
   $("refresh-btn").addEventListener("click", refreshLibrary);
   setText($("version-btn"), __APP_VERSION__);
-  $("version-btn").addEventListener("click", checkForUpdate);
+  setText($("settings-version"), __APP_VERSION__);
+  for (const id of ["version-btn", "update-btn"]) $(id).addEventListener("click", checkForUpdate);
 }
 
 async function start() {

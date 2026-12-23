@@ -8,6 +8,10 @@ on:
     branches: [main]
     paths: [Dockerfile, requirements.txt, .github/workflows/build-image.yml]
 
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
   packages: write
@@ -16,6 +20,7 @@ jobs:
   build:
     name: Build & Push GHCR Image
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

@@ -4,12 +4,16 @@ compatibility_date = "2024-09-23"
 
 [vars]
 HF_BUCKET = "mnswa/trove_dataset"
+# Limits for downloads on GitHub Actions. The Worker refuses to start a run that would break them.
+RUN_MINUTES = "90"      # one run stops cleanly after this and leaves the rest for the next one
+RUN_SONGS = "150"       # new songs in one run
+DAILY_RUNS = "20"
+MONTHLY_MINUTES = "1500" # a free private repository gets 2000
 
 [[d1_databases]]
 binding = "DB"
 database_name = "trove-db"
 database_id = "2f9f0096-9621-42ff-abcd-859b58ddeeb5"
-migrations_dir = "migrations"
 
 [triggers]
-crons = ["0 4 * * 1"] # weekly cleanup, see scheduled() in index.js
+crons = ["*/15 * * * *", "0 4 * * 1"] # look for stuck downloads, weekly cleanup (see scheduled() in index.js)

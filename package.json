@@ -8,8 +8,7 @@
     "lint": "eslint .",
     "test": "node --test --disable-warning=ExperimentalWarning 'tests/unit/*.test.js' 'tests/worker/*.test.js'",
     "test:e2e": "playwright test",
-    "worker:migrate": "cd workers && npx wrangler@4 d1 migrations apply trove-db --remote",
-    "worker:deploy": "npm run worker:migrate && cd workers && npx wrangler@4 deploy"
+    "worker:deploy": "cd workers && npx wrangler@4 deploy"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

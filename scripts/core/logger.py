@@ -33,9 +33,21 @@ def log_event(level: str, service: str, **kwargs):
     print(f"[{date_str}] [{time_str}] [{level_str}] [{service}] {body_json}", flush=True)
 
 
+class RunClosed(BaseException):
+    """The Worker says this run is over: it was stopped in the app, ran out of time, or another job has it.
+
+    A BaseException, so retry loops do not swallow it.
+    """
+
+
+_closed = False
+
+
 def send_telemetry_event(event: str, run_id: str = "", retries: int = 1, timeout: int = 8, **kwargs):
-    """Send structured lifecycle updates to Cloudflare Worker with retry resilience."""
-    global _MISSING_TOKEN_WARNED
+    """Report progress to the Worker. A lost report is not a problem, but a closed run ends the job."""
+    global _MISSING_TOKEN_WARNED, _closed
+    if _closed:
+        return
     if not CF_WORKER_URL or not (CF_WORKER_URL.startswith("http://") or CF_WORKER_URL.startswith("https://")):
         return
     if not CF_WORKER_TOKEN:
@@ -70,15 +82,17 @@ def send_telemetry_event(event: str, run_id: str = "", retries: int = 1, timeout
             except Exception:
                 pass
             last_err = f"HTTP {e.code}: {body_detail or e.reason}"
-            # Do not retry deterministic auth failures
-            if e.code in (401, 403):
+            if e.code == 401:
+                _closed = True
+                raise RunClosed("The run was stopped") from e
+            if e.code < 500:
                 break
             if attempt < retries:
-                time.sleep(0.5)
+                time.sleep(0.5 * 2**attempt)
         except Exception as e:
             last_err = str(e)
             if attempt < retries:
-                time.sleep(0.5)
+                time.sleep(0.5 * 2**attempt)
     log_event("warn", "ingest:telemetry", event=event, error=str(last_err), message="Telemetry skipped")
 
 
@@ -96,8 +110,17 @@ def fetch_hf_token() -> str:
             "Authorization": f"Bearer {CF_WORKER_TOKEN}",
         },
     )
-    with urllib.request.urlopen(request, timeout=30) as response:
-        token = json.load(response)["hf_token"].strip()
+
+    def ask():
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                return json.load(response)["hf_token"].strip()
+        except urllib.error.HTTPError as err:
+            if err.code in (401, 403):
+                raise RunClosed("The run was stopped, or another job already has it") from err
+            raise
+
+    token = retry(ask, what="token")
     print(f"::add-mask::{token}", flush=True)  # run logs are public
     return token
 

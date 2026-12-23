@@ -3,15 +3,16 @@
  *
  * Secrets: API_KEY (the password of the app), HF_TOKEN (the library, read and write), GH_TOKEN (to start
  * downloads), GEMINI_API_KEY (optional, for AI lyrics).
- * Database: D1 binding "DB". Create or update tables with `npm run worker:migrate`.
+ * Database: D1 binding "DB". The Worker creates and updates the tables itself, see schema.js.
  */
 import { HttpError, handleCors, jsonResponse, requireApiKey } from "./common.js";
 import { handleFiles } from "./routes/files.js";
-import { handleIngest, handleIngestUpdate, handleRunnerToken } from "./routes/ingest.js";
+import { checkActiveRuns, handleIngest, handleIngestUpdate, handleRunnerToken } from "./routes/ingest.js";
 import { handleLyrics } from "./routes/lyrics.js";
 import { cleanUpHistory, handleMetrics } from "./routes/metrics.js";
 import { handlePlaylists } from "./routes/playlists.js";
 import { handleRecommendations } from "./routes/recommendations.js";
+import { ensureSchema } from "./schema.js";
 
 const ROUTES = {
   playlists: handlePlaylists,
@@ -26,6 +27,7 @@ async function route(request, env, ctx) {
   const url = new URL(request.url);
   const pathname = url.pathname.replace(/\/+$/, "") || "/";
 
+  await ensureSchema(env.DB);
   // The GitHub runner uses a token that works for one run only, checked inside this handler.
   if (request.method === "POST" && pathname === "/ingest/update") {
     return handleIngestUpdate(request, env);
@@ -35,7 +37,6 @@ async function route(request, env, ctx) {
   await requireApiKey(request, env);
 
   if (pathname === "/health") {
-    await env.DB.prepare("SELECT 1 FROM playlist_items LIMIT 1").first();
     return jsonResponse({
       success: true,
       library: Boolean(env.HF_TOKEN),
@@ -57,15 +58,13 @@ export default {
     } catch (err) {
       if (err instanceof HttpError) return jsonResponse({ success: false, error: err.message }, err.status);
       console.error(err);
-      const missingTable = /no such (table|column)/i.test(err?.message || "");
-      return jsonResponse(
-        { success: false, error: missingTable ? "Database is out of date. Run the D1 migrations." : "Server error." },
-        500
-      );
+      return jsonResponse({ success: false, error: "Server error." }, 500);
     }
   },
 
-  async scheduled(_event, env) {
-    await cleanUpHistory(env.DB);
+  async scheduled(event, env) {
+    await ensureSchema(env.DB);
+    await checkActiveRuns(env);
+    if (event.cron !== "*/15 * * * *") await cleanUpHistory(env.DB);
   }
 };

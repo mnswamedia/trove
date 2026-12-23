@@ -26,6 +26,14 @@ on:
         description: 'Set by the app for progress tracking'
         type: string
         default: ''
+      max_minutes:
+        description: 'Stop cleanly after this many minutes'
+        type: string
+        default: '90'
+      max_songs:
+        description: 'New songs in one run'
+        type: string
+        default: '150'
       worker_url:
         description: 'Set by the app for progress tracking'
         type: string
@@ -47,7 +55,8 @@ jobs:
   ingest:
     name: Download & Ingest Media
     runs-on: ubuntu-latest
-    timeout-minutes: 330
+    if: github.run_attempt == 1 # "Re-run" would only fail, because a run gets its token once
+    timeout-minutes: 100 # the script stops itself earlier. Raise this together with RUN_MINUTES in wrangler.toml.
     container:
       image: ghcr.io/mnswamedia/trove-ingest:latest
       credentials:
@@ -74,6 +83,8 @@ jobs:
           MEDIA_FORMAT: ${{ inputs.format }}
           BACKFILL: ${{ inputs.backfill }}
           BUCKET_ID: ${{ inputs.bucket_id }}
+          MAX_MINUTES: ${{ inputs.max_minutes }}
+          MAX_SONGS: ${{ inputs.max_songs }}
           JOB_ID: ${{ inputs.job_id }}
           CF_WORKER_URL: ${{ inputs.worker_url }}
           CF_WORKER_TOKEN: ${{ inputs.callback_token }}

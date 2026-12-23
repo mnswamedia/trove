@@ -4,9 +4,12 @@
  * POST /ingest/dispatch  Start a run.
  * POST /ingest/token     The Hugging Face token for the runner, once per run (same authorisation).
  * POST /ingest/update    Progress from the runner (authorised by that run's own token).
- * POST /ingest/resolve   Close a stuck run by hand.
+ * POST /ingest/cancel    Stop a run, here and on GitHub.
  * GET  /ingest/status    One run with its songs (?run_id=, or the newest).
- * GET  /ingest/history   Recent runs.
+ * GET  /ingest/history   Recent runs, and how many GitHub minutes this month has used.
+ *
+ * GitHub minutes can cost money, so every run has a limit on time and songs, and there are limits per
+ * day and month (see wrangler.toml). Nothing here starts a run by itself: only a tap in the app does.
  */
 import { HttpError, bearerToken, jsonResponse, readJson, sha256Hex, str, timingSafeStringEqual } from "../common.js";
 import { bucketOf } from "./files.js";
@@ -14,12 +17,16 @@ import { addItems, createPlaylist } from "./playlists.js";
 import { extractYouTubeId, parseTargetsList } from "../youtube.js";
 
 const MINUTE = 60 * 1000;
-const MAX_RUN_MS = 6.5 * 60 * MINUTE; // GitHub stops jobs after six hours
+const MAX_WAIT_MS = 4 * 60 * MINUTE; // for GitHub to start a run
+const STOP_MINUTES = 15; // what a run may take beyond its limit, for starting and stopping
+const MAX_ACTIVE = 2; // one runs and one waits. GitHub would silently drop a third.
+const MIN_RUN_MINUTES = 5;
+const MAX_LINKS = 500;
 const QUIET_MS = MINUTE; // ask GitHub only when the runner has said nothing for this long
 const ACTIVE = "status IN ('queued', 'in_progress')";
 const UNFINISHED = "status IN ('pending', 'downloading')";
 const RUNNER_META = ["warp_active", "warp_renews", "uploaded_media", "pre_skipped_archive", "report_path"];
-const ITEM_RESULTS = new Set(["succeeded", "failed", "skipped_archive", "skipped_filter"]);
+const ITEM_RESULTS = new Set(["succeeded", "failed", "skipped_archive", "skipped_filter", "skipped_unavailable"]);
 
 function parseMeta(raw) {
   try {
@@ -31,19 +38,58 @@ function parseMeta(raw) {
 
 const isActive = (run) => run.status === "queued" || run.status === "in_progress";
 
+const setting = (env, name, fallback) => (Number(env[name]) > 0 ? Number(env[name]) : fallback);
+const minutesOf = (meta) => meta.max_minutes || 330; // runs from before there was a limit
+
+/** When a run must be over. Until then its token works. */
+function deadlineOf(run, meta) {
+  return run.started_at ? run.started_at + (minutesOf(meta) + STOP_MINUTES) * MINUTE : run.created_at + MAX_WAIT_MS;
+}
+
+/** GitHub minutes of this calendar month. Runs that are not over yet count in full. */
+async function usageOf(env, now = Date.now()) {
+  const today = new Date(now);
+  const monthStart = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1);
+  const { results } = await env.DB.prepare("SELECT * FROM ingest_runs WHERE created_at >= ?").bind(monthStart).all();
+  let used = 0;
+  for (const run of results) {
+    const most = minutesOf(parseMeta(run.meta_json)) + STOP_MINUTES;
+    if (isActive(run)) used += most;
+    else used += run.started_at ? Math.min(most, Math.ceil((run.ended_at - run.started_at) / MINUTE) + 1) : 1;
+  }
+  return {
+    minutes_used: used, minutes_limit: setting(env, "MONTHLY_MINUTES", 1500),
+    runs_today: results.filter((run) => run.created_at > now - 24 * 60 * MINUTE).length, runs_limit: setting(env, "DAILY_RUNS", 20)
+  };
+}
+
+/** The minutes a new run may take, or a refusal the user can read. */
+async function allowance(env) {
+  const usage = await usageOf(env);
+  if (usage.runs_today >= usage.runs_limit) {
+    throw new HttpError(429, `${usage.runs_limit} downloads were started in the last 24 hours. That is the limit. Try again later.`);
+  }
+  const left = usage.minutes_limit - usage.minutes_used - STOP_MINUTES;
+  if (left < MIN_RUN_MINUTES) {
+    throw new HttpError(429, `This month's limit of ${usage.minutes_limit} GitHub minutes is used up. It starts again on the 1st.`);
+  }
+  return Math.min(setting(env, "RUN_MINUTES", 90), left);
+}
+
 function toPublicRun(run, env) {
   const { meta_json, request_id: _request, ...rest } = run;
-  const { callback_token_hash: _secret, ...meta } = parseMeta(meta_json);
+  const { callback_token_hash: _secret, targets_hash: _targets, ...meta } = parseMeta(meta_json);
   const github_url = /^\d+$/.test(run.github_run_id || "") ? `https://github.com/${repoOf(env)}/actions/runs/${run.github_run_id}` : "";
   return { ...rest, meta, github_url };
 }
 
+/** Songs the run did not get to are marked as such, so the app can offer to download them later. */
 function finishRun(db, runId, { status, detail, now }) {
   return [
     db.prepare(`
-      UPDATE ingest_items SET status = 'failed', error = COALESCE(NULLIF(error, ''), ?), ended_at = ?, updated_at = ?
-      WHERE run_id = ? AND ${UNFINISHED}
-    `).bind(detail, now, now, runId),
+      UPDATE ingest_items SET status = 'not_started', error = COALESCE(NULLIF(error, ''), ?), ended_at = ?, updated_at = ?
+      WHERE run_id = ? AND ${UNFINISHED} AND EXISTS (SELECT 1 FROM ingest_runs WHERE id = ? AND ${ACTIVE})
+    `).bind(detail, now, now, runId, runId),
     db.prepare(`
       UPDATE ingest_runs SET status = ?1, phase = ?2, phase_detail = ?3, ended_at = ?4, updated_at = ?5,
         succeeded_tracks = (SELECT COUNT(*) FROM ingest_items WHERE run_id = ?6 AND status = 'succeeded'),
@@ -81,13 +127,49 @@ async function findGitHubRun(env, run) {
   return (await res.json()).workflow_runs?.find((r) => r.display_title?.includes(run.id)) || null;
 }
 
+/** Starting twice is harmless: the Worker gives the Hugging Face token to the first job only. */
+async function startGitHubRun(env, inputs) {
+  let error = "";
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    if (attempt > 1) await new Promise((resolve) => setTimeout(resolve, 1000));
+    try {
+      const res = await github(env, "workflows/ingest.yml/dispatches", { method: "POST", body: JSON.stringify({ ref: "main", inputs }) });
+      if (res.ok) return "";
+      error = `GitHub refused the request (${res.status}): ${(await res.json().catch(() => ({}))).message || ""}`;
+      if (res.status < 500) return error;
+    } catch (_) {
+      error = "GitHub could not be reached";
+    }
+  }
+  return error;
+}
+
+/**
+ * Ends a run here and on GitHub. Closing it here is enough on its own: the runner stops as soon as it
+ * reports and is told that its run is closed, and a run that has not started yet gets no token.
+ */
+async function stopRun(env, run, { status, detail }) {
+  await env.DB.batch(finishRun(env.DB, run.id, { status, detail, now: Date.now() }));
+  if (!(env.GH_TOKEN || env.GITHUB_TOKEN)) return;
+  const gh = await findGitHubRun(env, run).catch(() => null);
+  if (gh && gh.status !== "completed") await github(env, `runs/${gh.id}/cancel`, { method: "POST" }).catch(() => {});
+}
+
+/** Called every 15 minutes, so a stuck run ends even when nobody has the app open. */
+export async function checkActiveRuns(env) {
+  const { results } = await env.DB.prepare(`SELECT * FROM ingest_runs WHERE ${ACTIVE}`).all();
+  for (const run of results) await checkQuietRun(env, run);
+}
+
 /** For runs that went quiet: find out from GitHub whether they are waiting, cancelled or finished. */
 async function checkQuietRun(env, run) {
   const now = Date.now();
   const meta = parseMeta(run.meta_json);
   if (!isActive(run)) return run;
-  if (now - run.created_at > MAX_RUN_MS) {
-    await env.DB.batch(finishRun(env.DB, run.id, { status: "failed", detail: "The run passed GitHub's time limit", now }));
+  if (now > deadlineOf(run, meta)) {
+    await stopRun(env, run, {
+      status: "failed", detail: run.started_at ? "The run went past its time limit and was stopped" : "GitHub did not start the run in time"
+    });
   } else {
     const lastNews = Math.max(meta.last_telemetry_at || 0, meta.last_gh_check_at || 0);
     if (!(env.GH_TOKEN || env.GITHUB_TOKEN) || now - lastNews < (run.status === "queued" ? 15000 : QUIET_MS)) return run;
@@ -98,9 +180,11 @@ async function checkQuietRun(env, run) {
       `).bind(now, gh ? String(gh.id) : run.github_run_id || "", run.id)
     ];
     if (gh?.status === "completed") {
+      // A run says so itself when it is done. If only that message got lost, its songs were still reported.
+      const done = await env.DB.prepare(`SELECT 1 FROM ingest_items WHERE run_id = ? AND status NOT IN ('pending', 'downloading') LIMIT 1`).bind(run.id).first();
       const ok = gh.conclusion === "success";
       statements.push(...finishRun(env.DB, run.id, {
-        status: ok ? "completed" : "failed", detail: `GitHub run ended: ${gh.conclusion || "unknown"}`, now
+        status: ok && done ? "completed" : "failed", detail: ok ? "The job on GitHub ended without a report" : `GitHub run ended: ${gh.conclusion || "unknown"}`, now
       }));
     }
     await env.DB.batch(statements);
@@ -119,13 +203,26 @@ async function dispatch(request, env, url) {
   const playlistId = str(body.target_playlist_id, 100);
   const backfill = body.backfill === true; // rebuild the manifest from the files instead of downloading
   if (!targets.length && !backfill) throw new HttpError(400, "No valid links were given.");
+  if (targets.length > MAX_LINKS) throw new HttpError(400, `One download can have ${MAX_LINKS} links at most.`);
   if (!(env.GH_TOKEN || env.GITHUB_TOKEN)) throw new HttpError(503, "The GH_TOKEN secret is not set on the Worker.");
   if (!env.HF_TOKEN) throw new HttpError(503, "The HF_TOKEN secret is not set on the Worker.");
+
+  const duplicate = (run) => jsonResponse({ success: true, duplicate: true, run_id: run.id, total_tracks: run.total_tracks });
+  const byRequest = () => db.prepare("SELECT * FROM ingest_runs WHERE request_id = ?").bind(requestId).first();
+  const known = await byRequest(); // a double tap, or a retry after a lost answer
+  if (known) return duplicate(known);
+  await checkActiveRuns(env);
+  const targetsHash = await sha256Hex(JSON.stringify([targets.toSorted(), format, playlistId, backfill]));
+  const { results: active } = await db.prepare(`SELECT * FROM ingest_runs WHERE ${ACTIVE}`).all();
+  const same = active.find((run) => parseMeta(run.meta_json).targets_hash === targetsHash);
+  if (same) return duplicate(same);
+  if (active.length >= MAX_ACTIVE) throw new HttpError(409, "One download is running and one is waiting. Wait for one to finish, or stop one in Activity.");
+  const maxMinutes = await allowance(env);
 
   const now = Date.now();
   const runId = `run_${now}_${crypto.randomUUID().slice(0, 8)}`;
   const callbackToken = crypto.randomUUID().replaceAll("-", "") + crypto.randomUUID().replaceAll("-", "");
-  const meta = { last_telemetry_at: now, callback_token_hash: await sha256Hex(callbackToken) };
+  const meta = { last_telemetry_at: now, callback_token_hash: await sha256Hex(callbackToken), targets_hash: targetsHash, max_minutes: maxMinutes };
   const statements = [];
   if (playlistId) {
     meta.target_playlist_id = playlistId;
@@ -149,28 +246,16 @@ async function dispatch(request, env, url) {
   try {
     await db.batch(statements);
   } catch (err) {
-    // The same request was already handled: a double tap or a retry after a lost answer.
-    const existing = await db.prepare("SELECT * FROM ingest_runs WHERE request_id = ?").bind(requestId).first();
+    const existing = await byRequest(); // both taps arrived at the same moment
     if (!existing) throw err;
-    return jsonResponse({ success: true, duplicate: true, run_id: existing.id, total_tracks: existing.total_tracks });
+    return duplicate(existing);
   }
 
-  let error = "";
-  try {
-    const res = await github(env, "workflows/ingest.yml/dispatches", {
-      method: "POST",
-      body: JSON.stringify({
-        ref: "main",
-        inputs: {
-          targets: targets.join("\n"), backfill: String(backfill), format, bucket_id: bucketId, job_id: runId,
-          worker_url: `${url.origin}/ingest/update`, callback_token: callbackToken
-        }
-      })
-    });
-    if (!res.ok) error = `GitHub refused the request (${res.status}): ${(await res.json().catch(() => ({}))).message || ""}`;
-  } catch (_) {
-    error = "GitHub could not be reached";
-  }
+  const error = await startGitHubRun(env, {
+    targets: targets.join("\n"), backfill: String(backfill), format, bucket_id: bucketId, job_id: runId,
+    worker_url: `${url.origin}/ingest/update`, callback_token: callbackToken,
+    max_minutes: String(maxMinutes), max_songs: String(setting(env, "RUN_SONGS", 150))
+  });
   if (error) {
     await db.batch(finishRun(db, runId, { status: "failed", detail: error, now: Date.now() }));
     throw new HttpError(502, error);
@@ -198,7 +283,7 @@ async function authorizeRunner(request, env, body) {
   const run = await env.DB.prepare("SELECT * FROM ingest_runs WHERE id = ?").bind(str(body.run_id, 100)).first();
   const meta = parseMeta(run?.meta_json);
   const suppliedHash = await sha256Hex(bearerToken(request));
-  const allowed = run && isActive(run) && Date.now() - run.created_at < MAX_RUN_MS &&
+  const allowed = run && isActive(run) && Date.now() < deadlineOf(run, meta) &&
     (await timingSafeStringEqual(suppliedHash, meta.callback_token_hash || ""));
   if (!allowed) throw new HttpError(401, "Invalid or expired run token.");
   return { run, meta };
@@ -291,11 +376,13 @@ export async function handleIngest(request, env, url) {
   if (route === "GET /ingest/history") {
     const limit = Math.min(50, Math.max(1, Number(url.searchParams.get("limit")) || 15));
     const runs = await env.DB.prepare("SELECT * FROM ingest_runs ORDER BY created_at DESC LIMIT ?").bind(limit).all();
-    return jsonResponse({ success: true, runs: runs.results.map((run) => toPublicRun(run, env)) });
+    return jsonResponse({ success: true, runs: runs.results.map((run) => toPublicRun(run, env)), usage: await usageOf(env) });
   }
-  if (route === "POST /ingest/resolve") {
+  if (route === "POST /ingest/cancel") {
     const runId = str((await readJson(request)).run_id, 100);
-    await env.DB.batch(finishRun(env.DB, runId, { status: "failed", detail: "Closed by you", now: Date.now() }));
+    const run = await env.DB.prepare("SELECT * FROM ingest_runs WHERE id = ?").bind(runId).first();
+    if (!run) throw new HttpError(404, "This download does not exist.");
+    if (isActive(run)) await stopRun(env, run, { status: "cancelled", detail: "Stopped by you" });
     return jsonResponse({ success: true, run_id: runId });
   }
   throw new HttpError(404, "Unknown ingest route.");

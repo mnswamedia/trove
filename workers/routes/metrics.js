@@ -67,7 +67,9 @@ export async function cleanUpHistory(db, now = Date.now()) {
       ON CONFLICT(day_of_week, hour_of_day) DO UPDATE SET plays = plays + excluded.plays
     `).bind(cutoff),
     db.prepare("DELETE FROM play_history WHERE played_at < ?").bind(cutoff),
-    db.prepare("DELETE FROM sync_ops WHERE applied_at < ?").bind(now - 8 * WEEK_MS)
+    db.prepare("DELETE FROM sync_ops WHERE applied_at < ?").bind(now - 8 * WEEK_MS),
+    db.prepare("DELETE FROM ingest_items WHERE created_at < ?").bind(now - 26 * WEEK_MS),
+    db.prepare("DELETE FROM ingest_runs WHERE created_at < ?").bind(now - 26 * WEEK_MS)
   ]);
 }
 

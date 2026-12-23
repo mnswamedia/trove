@@ -1,14 +1,5 @@
 /** Just enough of Cloudflare's D1 API on top of Node's SQLite to run the real queries in tests. */
-import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-
-const MIGRATIONS = new URL("../../workers/migrations/", import.meta.url);
-
-export function migrate(sqlite, only = () => true) {
-  for (const file of readdirSync(MIGRATIONS).sort().filter(only)) {
-    sqlite.exec(readFileSync(new URL(file, MIGRATIONS), "utf8"));
-  }
-}
 
 class Statement {
   constructor(sqlite, sql, params = []) {
@@ -36,8 +27,7 @@ class Statement {
   }
 }
 
-export function createD1(sqlite = new DatabaseSync(":memory:"), { migrated = false } = {}) {
-  if (!migrated) migrate(sqlite);
+export function createD1(sqlite = new DatabaseSync(":memory:")) {
   return {
     sqlite,
     prepare: (sql) => new Statement(sqlite, sql),

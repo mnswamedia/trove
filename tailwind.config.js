@@ -3,6 +3,7 @@ const color = (name) => `rgb(var(--${name}) / <alpha-value>)`;
 /** Colours are named by role. Their light and dark values are in src/styles.css. */
 export default {
   content: ["./index.html", "./src/**/*.js"],
+  future: { hoverOnlyWhenSupported: true }, // otherwise a tapped button stays highlighted on phones
   theme: {
     extend: {
       colors: {

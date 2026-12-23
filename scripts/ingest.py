@@ -5,6 +5,7 @@ Trove ingest, run by GitHub Actions.
 For each song: download it, upload it, and only then record it in the manifest and ledger.
 """
 
+import contextlib
 import json
 import os
 import shutil
@@ -18,7 +19,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from core.downloader import MediaDownloader, extract_video_id_from_str, is_bot_block, needs_expansion
-from core.logger import GITHUB_RUN_ID, JOB_ID, fetch_hf_token, log_event, parse_targets, send_telemetry_event
+from core.logger import (
+    GITHUB_RUN_ID,
+    JOB_ID,
+    RunClosed,
+    fetch_hf_token,
+    log_event,
+    parse_targets,
+    send_telemetry_event,
+)
 from core.storage import Bucket, Library, StorageError, build_entry, kind_of
 from core.warp import WarpTunnel
 
@@ -26,6 +35,13 @@ PLAYER_CLIENTS = os.getenv("YOUTUBE_PLAYER_CLIENTS", "android,ios,mweb,tv,web")
 SAVE_EVERY = int(os.getenv("CHUNK_SIZE", "3"))
 MAX_MIX_ITEMS = int(os.getenv("MAX_MIX_ITEMS", "100"))
 MAX_WARP_RENEWALS = 3
+# The Worker sends these, see workers/wrangler.toml. GitHub minutes can cost money.
+MAX_MINUTES = int(os.getenv("MAX_MINUTES") or "90")
+MAX_SONGS = int(os.getenv("MAX_SONGS") or "150")
+MAX_FAILURES_IN_A_ROW = 5
+RETRY_PAUSE = 15
+MAX_LISTED = 1000  # songs shown in the app for one run
+STOP_GRACE = 5 * 60  # seconds after the limit until the run is stopped by force
 
 PLAYLIST_FIELDS = (
     "id",
@@ -57,22 +73,30 @@ def playlist_entry(entry: dict) -> dict:
 
 
 def notify(event: str, **data) -> None:
-    send_telemetry_event(event, run_id=JOB_ID, **data)
+    last = event in ("run_ended", "run_failed")
+    send_telemetry_event(event, run_id=JOB_ID, retries=5 if last else 1, **data)
 
 
 class Ingest:
-    def __init__(self, bucket, library, downloader, warp=None, pause=None):
+    def __init__(self, bucket, library, downloader, warp=None, pause=None, deadline=None):
         self.bucket = bucket
         self.library = library
         self.downloader = downloader
         self.warp = warp
         self.pause = pause
+        self.deadline = downloader.deadline = deadline
         self.kind = "video" if downloader.media_format == "mp4" else "audio"
         self.renewals = 0
         self.results: list[dict] = []
         self.unsaved: list[dict] = []
         self.saved = 0
         self.skipped = 0
+        self.failures = 0  # in a row
+        self.left_over = 0
+        self.why_left = ""
+
+    def out_of_time(self) -> bool:
+        return self.deadline is not None and time.monotonic() >= self.deadline
 
     # --- network -------------------------------------------------------------------------------
 
@@ -94,7 +118,7 @@ class Ingest:
         queue, seen, present = [], set(), []
         for target in targets:
             videos = [target]
-            if needs_expansion(target):
+            if needs_expansion(target) and not self.out_of_time():
                 notify("phase_update", phase="expanding", phase_detail=f"Reading {target}")
                 ok, videos, error = self.downloader.expand_target(target, max_mix_items=MAX_MIX_ITEMS)
                 if not ok and is_bot_block(error) and self.renew_warp():
@@ -116,7 +140,7 @@ class Ingest:
                     queue.append(url)
 
         items = []
-        for index, url in enumerate(queue, 1):
+        for index, url in enumerate(queue[:MAX_LISTED], 1):
             video_id = extract_video_id_from_str(url)
             meta = self.downloader.expanded_meta.get(video_id or url, {})
             items.append(
@@ -151,6 +175,11 @@ class Ingest:
             result = self.downloader.download(url)
             if result.bot_blocked:
                 raise IngestAborted(f"YouTube is still blocking downloads after renewing WARP: {result.error}")
+        if result.worth_retrying and not self.out_of_time():
+            log_event("warn", "ingest:retry", what="download", url=url, error=result.error)
+            self.downloader.clean()
+            time.sleep(RETRY_PAUSE)
+            result = self.downloader.download(url)
         return result
 
     def store(self, media: Path, meta: dict) -> dict:
@@ -200,10 +229,11 @@ class Ingest:
         )
 
         result = self.fetch(url)
-        if result.status == "filtered":
+        if result.status in ("filtered", "unavailable"):  # nothing is wrong with the run
             self.skipped += 1
-            self.results.append({"url": url, "status": "filtered", "message": result.error})
-            notify("item_ended", **base, title=title, status="skipped_filter", error=result.error)
+            self.results.append({"url": url, "status": result.status, "message": result.error})
+            status = "skipped_filter" if result.status == "filtered" else "skipped_unavailable"
+            notify("item_ended", **base, title=title, status=status, error=result.error, skipped_tracks=self.skipped)
             return
         if result.status == "failed":
             self.fail(base, url, title, result.error)
@@ -216,6 +246,7 @@ class Ingest:
         except StorageError as err:
             self.fail(base, url, title, str(err))
             return
+        self.failures = 0
         self.results.append(
             {
                 "id": entry["id"],
@@ -240,15 +271,25 @@ class Ingest:
         log_event("error", "ingest:item", url=url, error=error)
         self.results.append({"url": url, "title": title or url, "status": "failed", "error": error})
         notify("item_ended", **base, title=title, status="failed", error=error)
+        self.failures += 1
+        if self.failures >= MAX_FAILURES_IN_A_ROW:
+            raise IngestAborted(f"Stopped after {self.failures} failures in a row. The last one: {error}")
 
     def run(self, targets: list[str]) -> tuple[int, int]:
         queue = self.expand(targets)
         pause = self.pause if self.pause is not None else (4 if len(queue) > 10 else 10)
         try:
             for index, url in enumerate(queue, 1):
+                if self.out_of_time() or index > MAX_SONGS:
+                    self.left_over = len(queue) - index + 1
+                    self.why_left = "song limit" if index > MAX_SONGS else "time limit"
+                    break
                 if index > 1:
                     time.sleep(pause)
-                self.process(index, len(queue), url)
+                try:
+                    self.process(index, min(len(queue), MAX_SONGS), url)
+                finally:
+                    self.downloader.clean()
                 if len(self.unsaved) >= SAVE_EVERY:
                     self.save()
         finally:
@@ -266,6 +307,7 @@ def write_report(bucket, ingest, started) -> str:
         "start_time": started.isoformat(),
         "end_time": datetime.now(timezone.utc).isoformat(),
         "skipped": ingest.skipped,
+        "left_over": ingest.left_over,
         "results": ingest.results,
     }
     try:
@@ -277,6 +319,7 @@ def write_report(bucket, ingest, started) -> str:
 
 
 def main() -> int:
+    deadline = time.monotonic() + MAX_MINUTES * 60
     token = os.environ.get("HF_TOKEN", "").strip() or fetch_hf_token()
     bucket_id = os.environ.get("BUCKET_ID", "").strip()
     media_format = os.environ.get("MEDIA_FORMAT", "m4a").strip().lower()
@@ -332,6 +375,7 @@ def main() -> int:
                 MediaDownloader(workdir, media_format, PLAYER_CLIENTS, proxy),
                 warp,
                 int(pause) if pause.isdigit() else None,
+                deadline,
             )
             done, failed = ingest.run(targets)
             report = write_report(bucket, ingest, started)
@@ -339,6 +383,8 @@ def main() -> int:
         shutil.rmtree(workdir, ignore_errors=True)
 
     summary = f"{done} imported, {ingest.skipped} skipped, {failed} failed"
+    if ingest.left_over:
+        summary += f", {ingest.left_over} left for the next run ({ingest.why_left})"
     log_event("info", "ingest:summary", message=summary)
     everything_failed = failed and not done
     notify(
@@ -359,13 +405,23 @@ def _cancelled(*_):
     raise Cancelled("The run was cancelled.")
 
 
+def _overdue(*_):
+    raise Cancelled("The run did not end in time and was stopped.")
+
+
 if __name__ == "__main__":
     signal.signal(signal.SIGTERM, _cancelled)
     signal.signal(signal.SIGINT, _cancelled)
+    signal.signal(signal.SIGALRM, _overdue)
+    signal.alarm(MAX_MINUTES * 60 + STOP_GRACE)  # whatever hangs, this ends it
     try:
         code = main()
+    except RunClosed as closed:  # not an error, and nobody is waiting for a report
+        log_event("info", "ingest:closed", message=str(closed))
+        code = 0
     except (Exception, Cancelled) as err:  # tell the app about every failure, whatever caused it
         log_event("error", "ingest:fatal", type=type(err).__name__, error=str(err))
-        notify("run_failed", status="failed", phase="failed", phase_detail=str(err)[:300], error=str(err)[:300])
+        with contextlib.suppress(RunClosed):
+            notify("run_failed", status="failed", phase="failed", phase_detail=str(err)[:300], error=str(err)[:300])
         code = 1
     sys.exit(code)

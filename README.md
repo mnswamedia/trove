@@ -49,13 +49,15 @@ Set up the parts in this order, because the app needs the Worker.
 Create a private Hugging Face bucket and put its name in `workers/wrangler.toml` as `HF_BUCKET`. Then:
 
 ```bash
-npm run worker:deploy                      # creates or updates the tables, then deploys
+npm run worker:deploy                      # not needed when Cloudflare builds from GitHub
 cd workers
 npx wrangler@4 secret put API_KEY
 npx wrangler@4 secret put HF_TOKEN
 npx wrangler@4 secret put GH_TOKEN
 npx wrangler@4 secret put GEMINI_API_KEY   # optional
 ```
+
+To deploy on every push, connect this repository to the Worker in the Cloudflare dashboard, with `workers` as the root directory. The Worker creates and updates its database by itself.
 
 You can also add the secrets in the Cloudflare dashboard, under the Worker's **Settings > Variables and Secrets**. If your repository is not `mnswamedia/trove`, also set `GH_OWNER` and `GH_REPO`.
 
@@ -66,12 +68,28 @@ Under **Settings > Pages**, set the source to **GitHub Actions**. Run the **Buil
 | Name | Kind | Purpose |
 | --- | --- | --- |
 | `TROVE_WORKER_URL` | Variable | The Worker's address, built into the app so that new devices only need the API key |
-| `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | Secrets | Deploy the Worker on every push. The API token needs edit access to Workers and D1 |
 | `WARP_WG_CONF` | Secret | A WireGuard profile to use instead of a generated one |
 
 ### 3. App
 
 Open the site, go to **Settings**, enter the API key (and the Worker address, if it is empty) and press **Save and check**.
+
+## Limits for downloads
+
+Downloads run on GitHub Actions, which can cost money in a private repository. The Worker refuses to start a run that would break one of these limits. Change them in `workers/wrangler.toml`.
+
+| Limit | Default | What happens |
+| --- | --- | --- |
+| `RUN_MINUTES` | 90 | The run stops cleanly. The songs it did not reach can be started from **Activity** |
+| `RUN_SONGS` | 150 | The same |
+| `DAILY_RUNS` | 20 | No new run for up to 24 hours |
+| `MONTHLY_MINUTES` | 1500 | The last run gets only the minutes that are left, then no new run until the 1st |
+
+- Nothing starts or repeats a run by itself. Only a tap in the app does.
+- One run works and one can wait. The same links are never started twice at the same time.
+- A song is tried once more after a network error, and not at all when YouTube says it is gone. After 5 failures in a row the run stops.
+- **Stop** in **Activity** also cancels the job on GitHub. Every 15 minutes the Worker looks for runs that are past their limit and stops them.
+- GitHub ends the job after 100 minutes, whatever happens. If you raise `RUN_MINUTES`, raise `timeout-minutes` in `ingest.yml` too.
 
 ## Development
 
@@ -105,11 +123,10 @@ Rules that keep it simple:
 - Create elements with `el()`, never with `innerHTML`. Song names come from outside.
 - Colours have names (`text-muted`, `bg-surface`). Their light and dark values are at the top of `styles.css`.
 - Panels use `createSheet()`, which handles Back, Escape, focus and swiping.
-- To change the database, add a file to `workers/migrations/`. Do not edit an existing one.
+- To change the database, add an entry at the end of `workers/schema.js`. Do not edit an existing one. The Worker applies it by itself.
 
 ## When something goes wrong
 
 - **The manifest is damaged or missing songs:** in the app, open **Settings** and press **Rebuild** next to **Song list**. It rebuilds `downloads.json` from the files. You can also copy a file from `backups/` over it.
 - **Downloads fail for every song:** YouTube has probably changed. Merge the open Dependabot update for `yt-dlp`, which rebuilds the image.
-- **"Database is out of date":** run `npm run worker:migrate`.
-- **A run seems stuck:** open **Activity** and press **Close stuck run**. This only marks it as failed. Cancel the job itself on GitHub.
+- **A run seems stuck:** it ends by itself at its time limit. To end it now, open **Activity** and press **Stop**.

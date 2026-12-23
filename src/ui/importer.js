@@ -24,7 +24,7 @@ const sheet = createSheet($("import-sheet"), {
     showError(null);
     drawPlaylist();
     drawCount();
-    if (!text) $("import-links").focus();
+    if (!text && matchMedia("(pointer: fine)").matches) $("import-links").focus(); // on phones the keyboard would cover the form
   }
 });
 export const openImport = sheet.open;
@@ -48,6 +48,13 @@ function showError(err) {
   if (!hasWorker() || err.status === 401) {
     box.append(el("button", { type: "button", class: "font-bold underline", onclick: () => { sheet.close(); openSettings(); } }, "Open settings"));
   }
+}
+
+function addLinks(text, problem) {
+  const links = findLinks(text);
+  showError(links.length ? null : new Error(problem));
+  $("import-links").value = [...new Set([...findLinks($("import-links").value), ...links])].join("\n");
+  drawCount();
 }
 
 async function submit(event) {
@@ -86,15 +93,20 @@ export function startImporter(actions) {
   $("import-form").addEventListener("submit", submit);
   $("import-links").addEventListener("input", drawCount);
   $("import-playlist").addEventListener("change", drawPlaylist);
+  $("import-paste").hidden = !navigator.clipboard?.readText;
+  $("import-paste").addEventListener("click", async () => {
+    try {
+      addLinks(await navigator.clipboard.readText(), "The clipboard has no link in it.");
+    } catch (_) {
+      showError(new Error("The browser did not allow pasting. Hold the field and choose Paste."));
+    }
+  });
   $("import-file-btn").addEventListener("click", () => $("import-file").click());
   $("import-file").addEventListener("change", async ({ target }) => {
     const [file] = target.files;
     target.value = "";
     if (!file) return;
-    const links = findLinks(await file.text());
-    if (!links.length) return showError(new Error("No links were found in this file."));
-    $("import-links").value = [...findLinks($("import-links").value), ...links].join("\n");
-    drawCount();
+    addLinks(await file.text(), "No links were found in this file.");
   });
   for (const button of document.querySelectorAll("[data-format]")) {
     button.addEventListener("click", () => {

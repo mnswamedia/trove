@@ -4,6 +4,7 @@ import core.logger
 import ingest as ingest_mod
 import pytest
 from core.downloader import MediaDownloader, Result
+from core.logger import RunClosed
 from core.storage import Bucket, Library, StorageError
 from huggingface_hub.errors import EntryNotFoundError
 from ingest import Ingest, IngestAborted
@@ -203,3 +204,93 @@ def test_token_comes_from_the_worker_and_is_hidden(monkeypatch, capsys):
     assert logger.fetch_hf_token() == "hf_from_worker"
     assert sent == [("https://w.test/ingest/token", "Bearer run-token", b'{"run_id": "run_1"}')]
     assert capsys.readouterr().out == "::add-mask::hf_from_worker\n"
+
+
+def ids(count):
+    return [f"{i:011d}" for i in range(count)]
+
+
+def test_stops_after_repeated_failures(tmp_path):
+    songs = ids(20)
+    run = setup(tmp_path, FakeApi(), results={i: Result("failed", error="HTTP Error 403") for i in songs[1:]})
+    with pytest.raises(IngestAborted, match="5 failures in a row"):
+        run.run([url(i) for i in songs])
+    assert len(run.results) == 6
+    assert len(manifest(run.bucket.api)) == 1  # the good one is kept
+
+
+def test_retries_once_but_not_when_the_video_is_gone(tmp_path, events):
+    calls = []
+    run = setup(tmp_path, FakeApi(), results={A: [Result("failed", error="HTTP Error 503"), None]})
+    download = run.downloader.download
+    run.downloader.download = lambda target: calls.append(target) or download(target)
+    assert run.run([url(A)]) == (1, 0)
+    assert len(calls) == 2
+    calls.clear()
+    run.downloader.results = {B: Result("unavailable", error="Private video")}
+    assert run.run([url(B)]) == (1, 0)
+    assert len(calls) == 1
+    assert [kw["status"] for e, kw in events if e == "item_ended"][-1] == "skipped_unavailable"
+
+
+def test_time_and_song_limits_leave_the_rest(tmp_path, monkeypatch):
+    monkeypatch.setattr(ingest_mod, "MAX_SONGS", 2)
+    run = setup(tmp_path, FakeApi())
+    assert run.run([url(i) for i in ids(5)]) == (2, 0)
+    assert (run.left_over, run.why_left) == (3, "song limit")
+
+    late = setup(tmp_path, FakeApi())
+    late.deadline = 0
+    assert late.run([url(A)]) == (0, 0)
+    assert (late.left_over, late.why_left) == (1, "time limit")
+
+
+def test_stopping_in_the_app_ends_the_job_and_keeps_songs(tmp_path, monkeypatch):
+    api = FakeApi()
+    run = setup(tmp_path, api)
+
+    def report(event, **kw):
+        if event == "item_started" and kw["track_index"] == 2:
+            raise RunClosed("stopped")
+
+    monkeypatch.setattr(ingest_mod, "send_telemetry_event", report)
+    with pytest.raises(RunClosed):
+        run.run([url(A), url(B)])
+    assert [e["id"] for e in manifest(api)] == [A]
+
+
+def test_a_closed_run_is_reported_once_and_a_second_job_gets_no_token(monkeypatch):
+    from core import logger
+
+    codes = []
+
+    def urlopen(request, timeout):
+        codes.append(request.full_url)
+        raise logger.urllib.error.HTTPError(request.full_url, 401, "closed", {}, None)
+
+    monkeypatch.setattr(logger.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(logger, "_closed", False)
+    for name, value in {"CF_WORKER_URL": "https://w.test/ingest/update", "CF_WORKER_TOKEN": "t", "JOB_ID": "r"}.items():
+        monkeypatch.setattr(logger, name, value)
+    with pytest.raises(RunClosed):
+        logger.fetch_hf_token()
+    with pytest.raises(RunClosed):
+        logger.send_telemetry_event("phase_update")
+    logger.send_telemetry_event("run_failed")  # nobody is listening any more
+    assert len(codes) == 2
+
+
+def test_yt_dlp_errors_are_sorted_into_gone_and_worth_a_retry(tmp_path, monkeypatch):
+    from core import downloader
+
+    def answer(stderr, stdout=""):
+        done = downloader.subprocess.CompletedProcess([], 1, stdout, stderr)
+        monkeypatch.setattr(downloader.subprocess, "run", lambda *a, **kw: done)
+        return MediaDownloader(str(tmp_path)).download(url(A))
+
+    assert answer("ERROR: [youtube] x: Private video. Sign in if you've been granted access").status == "unavailable"
+    assert answer("ERROR: [youtube] x: Video unavailable").status == "unavailable"
+    assert answer("ERROR: unable to download video data: HTTP Error 403: Forbidden").worth_retrying
+    blocked = answer("ERROR: [youtube] x: Sign in to confirm you're not a bot")
+    assert blocked.bot_blocked and not blocked.worth_retrying
+    assert answer("", "File is larger than max-filesize (3 > 2 bytes). Aborting.").status == "filtered"
