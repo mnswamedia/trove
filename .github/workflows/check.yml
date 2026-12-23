@@ -30,7 +30,7 @@ jobs:
         with:
           name: browser-test-results
           path: test-results
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: dist # only the built site is published, never the rest of the repo
 
