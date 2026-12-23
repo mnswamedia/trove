@@ -26,7 +26,7 @@ jobs:
           TROVE_WORKER_URL: ${{ vars.TROVE_WORKER_URL }}
       - run: npm run test:e2e # uses the Chrome that GitHub's machines already have
       - if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: browser-test-results
           path: test-results
