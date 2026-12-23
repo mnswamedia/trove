@@ -1,6 +1,6 @@
 huggingface_hub==2.8.0
 hf-xet==1.8.2
-yt-dlp[default]==2026.10.21
+yt-dlp[default]==2026.12.12
 yt-dlp-ejs==0.8.0
 mutagen==1.48.1
 PySocks==1.7.1
