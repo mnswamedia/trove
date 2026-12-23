@@ -96,10 +96,10 @@ def send_telemetry_event(event: str, run_id: str = "", retries: int = 1, timeout
     log_event("warn", "ingest:telemetry", event=event, error=str(last_err), message="Telemetry skipped")
 
 
-def fetch_hf_token() -> str:
-    """Ask the Worker for the Hugging Face token. It answers once per run."""
+def fetch_hf_token() -> tuple[str, list[dict]]:
+    """Ask the Worker for the Hugging Face token and the songs deleted in the app. It answers once per run."""
     if not (CF_WORKER_URL and CF_WORKER_TOKEN and JOB_ID):
-        return ""
+        return "", []
     url = re.sub(r"/ingest/update$", "", CF_WORKER_URL.rstrip("/")) + "/ingest/token"
     request = urllib.request.Request(
         url,
@@ -114,15 +114,16 @@ def fetch_hf_token() -> str:
     def ask():
         try:
             with urllib.request.urlopen(request, timeout=30) as response:
-                return json.load(response)["hf_token"].strip()
+                return json.load(response)
         except urllib.error.HTTPError as err:
             if err.code in (401, 403):
                 raise RunClosed("The run was stopped, or another job already has it") from err
             raise
 
-    token = retry(ask, what="token")
+    answer = retry(ask, what="token")
+    token = answer["hf_token"].strip()
     print(f"::add-mask::{token}", flush=True)  # run logs are public
-    return token
+    return token, answer.get("purged") or []
 
 
 def retry(fn, attempts: int = 3, what: str = "request", base_delay: float = 2.0):

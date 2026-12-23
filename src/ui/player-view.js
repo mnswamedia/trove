@@ -4,6 +4,7 @@ import { swipe } from "../lib/gestures.js";
 import { createSheet } from "../lib/sheet.js";
 import { showCover } from "../services/covers.js";
 import { isLiked, playlistsChanged, toggleLike } from "../services/playlists.js";
+import { artistsOf } from "../services/mixes.js";
 import { settings } from "../services/settings.js";
 import * as player from "../player/player.js";
 import { showLyrics } from "./lyrics-view.js";
@@ -145,7 +146,7 @@ export function toggleLyrics(on = !lyricsOn) {
 
 const like = () => { if (state.track) toggleLike(state.track); };
 
-export function startPlayerView() {
+export function startPlayerView({ openArtist }) {
   const click = (ids, action) => { for (const id of [ids].flat()) $(id).addEventListener("click", () => action()); };
   click(["bar-play", "player-play"], player.togglePlay);
   click(["bar-prev", "player-prev"], player.previous);
@@ -153,6 +154,7 @@ export function startPlayerView() {
   click(["bar-like", "player-like"], like);
   // Anywhere on the bar opens the player, except on the slider and the other buttons.
   $("bar").addEventListener("click", ({ target }) => { if (!target.closest("input, button:not(#bar-open, #bar-expand)")) openPlayer(); });
+  click("player-artist", () => { const [name] = artistsOf(state.track); if (name) openArtist(name); });
   click("shuffle-btn", player.toggleShuffle);
   click("repeat-btn", player.cycleRepeat);
   click("loop-btn", player.markLoop);

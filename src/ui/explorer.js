@@ -4,15 +4,18 @@ import { debounce } from "../lib/emitter.js";
 import { formatBytes, plural } from "../lib/format.js";
 import { pullToRefresh, rowGestures } from "../lib/gestures.js";
 import { toast } from "../lib/toast.js";
+import { closeAllSheets } from "../lib/sheet.js";
 import { VirtualList } from "../lib/virtual-list.js";
 import { library, libraryChanged, refreshLibrary } from "../services/library.js";
 import { downloadFile } from "../services/files.js";
 import { isDownloaded, offlineChanged } from "../services/offline.js";
+import { groupSongs } from "../services/mixes.js";
 import { playlistsChanged } from "../services/playlists.js";
 import { hasWorker } from "../services/api.js";
 import { saveSettings, settings } from "../services/settings.js";
 import { isPlayable, openFolder, searchTracks, sortTracks } from "../services/tracks.js";
-import { playerChanged, playFrom, state } from "../player/player.js";
+import { playerChanged, playFrom, shufflePlay, state } from "../player/player.js";
+import { drawHome } from "./home.js";
 import { createRow, ROW_HEIGHT, updateRow } from "./track-row.js";
 import { addToQueue, openPicker, openTrackMenu } from "./track-menu.js";
 
@@ -21,8 +24,11 @@ const SORTS = {
   "date-desc": "Newest", "date-asc": "Oldest", "name-asc": "Name A-Z", "name-desc": "Name Z-A", "size-desc": "Largest", "size-asc": "Smallest"
 };
 
+const TABS = ["home", "songs", "artists", "albums"];
 const saved = settings.view;
 const view = {
+  tab: TABS.includes(settings.startTab) ? settings.startTab : "home",
+  group: null, // an opened artist or album: {type, key, name}
   flat: saved.viewMode === "flat",
   filter: FILTERS[saved.filterType] ? saved.filterType : "all",
   sort: SORTS[`${saved.sortBy}-${saved.sortOrder}`] ? `${saved.sortBy}-${saved.sortOrder}` : "name-asc",
@@ -41,6 +47,7 @@ const list = new VirtualList(scroller, {
 });
 
 function open(item) {
+  if (item.run) return item.run();
   if (item.isFolder) return enterFolder(item.path);
   if (isPlayable(item)) return playFrom(shown.filter(isPlayable), item);
   return openFile(item);
@@ -77,11 +84,43 @@ function showFolder(folder) {
   saveView();
 }
 
-/** Breadcrumbs jump up. Back then leaves the app from there instead of walking through old folders. */
-function jumpTo(folder) {
+/** Leaves opened folders, artists and albums without redrawing them one by one. */
+function leaveLayers() {
   const [first] = folderLayers;
   folderLayers = [];
   if (first) dropLayer(first);
+}
+
+function showTab(tab) {
+  leaveLayers();
+  Object.assign(view, { tab, group: null, query: "" });
+  $("search").value = "";
+  draw({ top: true });
+}
+
+function enterGroup({ type, key, name }) {
+  const { scrollTop } = scroller;
+  folderLayers.push(pushLayer(() => {
+    folderLayers.pop();
+    view.group = null;
+    draw({ top: true });
+    scroller.scrollTop = scrollTop;
+  }));
+  view.group = { type, key, name };
+  draw({ top: true });
+}
+
+/** Shows an artist or album from anywhere in the app. */
+export function openGroup(type, name) {
+  closeAllSheets();
+  showTab(`${type}s`);
+  enterGroup({ type, key: name.toLowerCase(), name });
+}
+export const showSongs = () => showTab("songs");
+
+/** Breadcrumbs jump up. Back then leaves the app from there instead of walking through old folders. */
+function jumpTo(folder) {
+  leaveLayers();
   showFolder(folder);
 }
 
@@ -90,7 +129,51 @@ const saveView = () => {
   saveSettings({ view: { viewMode: view.flat ? "flat" : "tree", filterType: view.filter, sortBy, sortOrder, currentDirectory: view.folder } });
 };
 
+/** Searching from Home shows songs. Clearing the search leads back. */
+const currentTab = () => (view.tab === "home" && view.query ? "songs" : view.tab);
+
+const searchRow = () => ({
+  isFolder: true, symbol: "search", title: `Search YouTube for "${view.query}"`, meta: "Find and download new songs", path: "?", run: () => openSearch(view.query)
+});
+
+function drawGroups(type, top) {
+  const query = view.query.toLowerCase();
+  const groups = groupSongs(library.tracks, type).filter((group) => group.key.includes(query));
+  list.setItems(groups.map((group) => ({
+    isFolder: true, symbol: type === "artist" ? "user" : "disc-3", title: group.name, meta: plural(group.tracks.length, "song"), cover: group.cover, path: `?${group.key}`,
+    run: () => enterGroup(group)
+  })), { top });
+  drawEmpty(!groups.length);
+}
+
+function drawGroup(top) {
+  const group = groupSongs(library.tracks, view.group.type).find((item) => item.key === view.group.key);
+  shown = sortTracks(group?.tracks || [], "name");
+  if (view.query) shown = searchTracks(shown, view.query);
+  setText($("group-name"), view.group.name);
+  setText($("group-count"), plural(shown.length, "song"));
+  list.setItems(shown, { top });
+  drawEmpty(!shown.length);
+}
+
 export function draw({ top = false } = {}) {
+  const tab = currentTab();
+  $("home").hidden = tab !== "home";
+  scroller.hidden = tab === "home";
+  $("group-bar").hidden = !view.group;
+  $("list-tools").hidden = tab !== "songs";
+  for (const item of $("nav-tabs").children) item.setAttribute("aria-selected", item.dataset.tab === tab);
+  if (tab === "songs") return drawSongs(top);
+  $("breadcrumbs").hidden = true;
+  $("search-clear").hidden = !view.query;
+  if (tab === "home") {
+    drawEmpty(!library.tracks.length);
+    return drawHome();
+  }
+  return view.group ? drawGroup(top) : drawGroups(tab === "artists" ? "artist" : "album", top);
+}
+
+function drawSongs(top) {
   let files = library.tracks;
   if (view.filter !== "all") files = files.filter((track) => track.kind === view.filter);
   if (view.savedOnly) files = files.filter((track) => isDownloaded(track.path));
@@ -99,7 +182,8 @@ export function draw({ top = false } = {}) {
   if (browsing) ({ folders, files } = openFolder(files, view.folder));
   else files = searchTracks(files, view.query);
   shown = sortTracks(files, ...view.sort.split("-"));
-  list.setItems([...folders, ...shown], { top });
+  const search = view.query && hasWorker() && shown.length ? [searchRow()] : [];
+  list.setItems([...folders, ...shown, ...search], { top });
   drawEmpty(folders.length + shown.length === 0);
   drawBreadcrumbs(browsing);
   drawControls();
@@ -115,7 +199,9 @@ function drawEmpty(empty) {
       : !hasWorker() && !library.tracks.length ? ["key-round", "Connect your library", "Enter your API key to see your music.", "Open settings", () => openSettings()]
         : error ? ["cloud-off", "Could not load the library", error.message, "Try again", refreshLibrary]
           : !library.tracks.length ? ["music", "Your library is empty", "Download your first song from YouTube.", "Add songs", () => openImport()]
-            : view.query ? ["search-x", "Nothing found", `No match for "${view.query}".`, "Clear search", clearSearch]
+            : view.query && currentTab() === "songs" ? ["search-x", "Not in your library", `No match for "${view.query}".`, "Search YouTube", () => openSearch(view.query)]
+              : view.query ? ["search-x", "Nothing found", `No match for "${view.query}".`, "Clear search", clearSearch]
+                : currentTab() === "albums" ? ["disc-3", "No albums yet", "Songs show here once they have an album. You can add one with \"Edit details\".", null]
               : view.savedOnly ? ["cloud-download", "Nothing downloaded yet", "Open the menu of a song and choose \"Keep on this device\".", "Show all songs", toggleSaved]
                 : ["folder-open", "Nothing here", "No files match this filter.", "Show everything", () => { view.filter = "all"; jumpTo(""); }];
   box.replaceChildren(
@@ -179,10 +265,22 @@ function toggleSaved() {
 }
 
 let openSettings = () => {};
+let openSearch = () => {};
 let openImport = () => {};
 
 export function startExplorer(actions) {
-  ({ openSettings, openImport } = actions);
+  ({ openSettings, openImport, openSearch } = actions);
+  $("nav-tabs").addEventListener("click", ({ target }) => {
+    const tab = target.closest("[data-tab]")?.dataset.tab;
+    if (tab) showTab(tab);
+  });
+  $("group-back").addEventListener("click", () => { leaveLayers(); view.group = null; draw({ top: true }); });
+  $("group-play").addEventListener("click", () => { if (shown.length) playFrom(shown, shown[0]); });
+  $("group-shuffle").addEventListener("click", () => shufflePlay(shown));
+  $("search").addEventListener("keydown", ({ key }) => {
+    const query = $("search").value.trim();
+    if (key === "Enter" && query && hasWorker() && !searchTracks(library.tracks, query).length) openSearch(query);
+  });
   attachMenu($("filter-btn"), $("filter-menu"));
   attachMenu($("sort-btn"), $("sort-menu"));
   $("filter-menu").addEventListener("click", ({ target }) => {
@@ -217,7 +315,7 @@ export function startExplorer(actions) {
   $("library-notice").lastElementChild.addEventListener("click", refreshLibrary);
 
   rowGestures(scroller, { onRight: addToQueue, onLeft: (track) => openPicker([track]), onLongPress: (track) => openTrackMenu(track, { onPlay: open }) });
-  pullToRefresh(scroller, $("pull"), refreshLibrary);
+  for (const node of [scroller, $("home")]) pullToRefresh(node, $("pull"), refreshLibrary);
 
   libraryChanged.on(() => { draw(); drawStatus(); });
   offlineChanged.on(() => (view.savedOnly ? draw() : list.refresh()));

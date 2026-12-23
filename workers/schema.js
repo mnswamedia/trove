@@ -115,6 +115,33 @@ const MIGRATIONS = [
     // The same dispatch request always maps to the same run.
     `ALTER TABLE ingest_runs ADD COLUMN request_id TEXT`,
     `CREATE UNIQUE INDEX idx_ingest_runs_request ON ingest_runs(request_id) WHERE request_id IS NOT NULL`
+  ]],
+  ["0003_library.sql", [
+    // Corrections and the trash. The files on Hugging Face stay as they are until a song is purged.
+    `CREATE TABLE track_edits (
+       path TEXT PRIMARY KEY,
+       title TEXT NOT NULL DEFAULT '',
+       artist TEXT NOT NULL DEFAULT '',
+       album TEXT NOT NULL DEFAULT '',
+       cover_at INTEGER,
+       trashed_at INTEGER,
+       purged_at INTEGER,
+       updated_at INTEGER NOT NULL
+     ) WITHOUT ROWID`,
+    `CREATE TABLE track_covers (path TEXT PRIMARY KEY, image TEXT NOT NULL)`,
+    `CREATE TABLE playback (
+       device TEXT PRIMARY KEY,
+       name TEXT NOT NULL,
+       path TEXT NOT NULL,
+       title TEXT,
+       artist TEXT,
+       position REAL NOT NULL,
+       duration REAL NOT NULL,
+       list_json TEXT NOT NULL DEFAULT '[]',
+       updated_at INTEGER NOT NULL
+     )`,
+    // Playlists with rules fill themselves on the device.
+    `ALTER TABLE playlists ADD COLUMN rules_json TEXT`
   ]]
 ];
 

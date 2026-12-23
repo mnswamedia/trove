@@ -40,11 +40,11 @@ export function updateRow(row, item) {
   const isFolder = Boolean(item.isFolder);
   const current = !isFolder && state.track?.path === item.path;
   row.classList.toggle("is-current", current);
-  setIcon(parts.symbol, isFolder ? "folder" : current && state.playing ? "audio-lines" : KIND_ICONS[item.kind] || "file");
+  setIcon(parts.symbol, isFolder ? item.symbol || "folder" : current && state.playing ? "audio-lines" : KIND_ICONS[item.kind] || "file");
   showCover(parts.cover, item);
   setText(parts.title, item.title);
   const progress = isFolder ? null : downloadProgress(item.path);
-  const details = isFolder ? [plural(item.count, "file"), formatBytes(item.size)]
+  const details = isFolder ? item.meta ? [item.meta] : [plural(item.count, "file"), formatBytes(item.size)]
     : [item.artist, item.duration ? formatTime(item.duration) : "", !item.artist && !item.duration && formatBytes(item.size)];
   setText(parts.meta, item.missing ? "No longer in the library"
     : progress !== null ? `Downloading ${Math.round(progress * 100)}%` : details.filter(Boolean).join(" · "));

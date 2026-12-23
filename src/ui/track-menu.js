@@ -3,7 +3,12 @@ import { createSheet } from "../lib/sheet.js";
 import { toast } from "../lib/toast.js";
 import { addToPlaylist, createPlaylist, isLiked, itemsOf, playlistsChanged, QUEUE, queueNext, toggleLike, userPlaylists } from "../services/playlists.js";
 import { isDownloaded, removeOffline, saveOffline } from "../services/offline.js";
+import { inKeptPlaylist } from "../services/keep.js";
+import { artistsOf } from "../services/mixes.js";
+import { library } from "../services/library.js";
+import { isPlayable } from "../services/tracks.js";
 import { plural } from "../lib/format.js";
+import { openEditor, trash } from "./track-editor.js";
 
 const menu = createSheet($("track-sheet"));
 
@@ -20,6 +25,7 @@ export function addToQueue(track) {
 
 export async function keepOffline(track) {
   if (isDownloaded(track.path)) {
+    if (inKeptPlaylist(track.path)) return toast("This song is in a playlist that you keep on this device.");
     await removeOffline([track.path]);
     return toast("Removed from this device.");
   }
@@ -32,18 +38,28 @@ export async function keepOffline(track) {
   }
 }
 
+let openArtist = () => {};
+let openAlbum = () => {};
+export const startTrackMenu = (actions) => { ({ openArtist, openAlbum } = actions); };
+
 export function openTrackMenu(track, { onPlay, extra = [] } = {}) {
   setText($("track-title"), track.title);
   setText($("track-subtitle"), track.artist || track.name);
+  const known = library.byPath.has(track.path);
+  const playable = isPlayable(track);
   const actions = [
     onPlay && ["play", "Play now", () => onPlay(track)],
-    ["list-start", "Play next", () => playNext(track)],
-    ["list-end", "Add to queue", () => addToQueue(track)],
-    ["bookmark-plus", "Save to playlist", () => openPicker([track])],
-    ["heart", isLiked(track.path) ? "Unlike" : "Like", () => toggleLike(track)],
-    isDownloaded(track.path) ? ["trash-2", "Remove from this device", () => keepOffline(track)] : ["cloud-download", "Keep on this device", () => keepOffline(track)],
+    playable && ["list-start", "Play next", () => playNext(track)],
+    playable && ["list-end", "Add to queue", () => addToQueue(track)],
+    playable && ["bookmark-plus", "Save to playlist", () => openPicker([track])],
+    playable && ["heart", isLiked(track.path) ? "Unlike" : "Like", () => toggleLike(track)],
+    isDownloaded(track.path) ? ["cloud-off", "Remove from this device", () => keepOffline(track)] : ["cloud-download", "Keep on this device", () => keepOffline(track)],
+    ...artistsOf(track).slice(0, 2).map((name) => known && ["user", `Go to ${name}`, () => openArtist(name)]),
+    known && track.album && ["disc-3", "Go to album", () => openAlbum(track.album)],
     track.youtubeId && ["external-link", "Open on YouTube", () => window.open(`https://www.youtube.com/watch?v=${track.youtubeId}`, "_blank", "noopener")],
     track.youtubeId && ["link", "Copy YouTube link", () => copy(`https://youtu.be/${track.youtubeId}`)],
+    known && playable && ["pencil", "Edit details", () => openEditor(track)],
+    known && ["trash-2", "Move to trash", () => trash(track)],
     ...extra
   ].filter(Boolean);
   $("track-actions").replaceChildren(...actions.map(([name, label, run]) =>

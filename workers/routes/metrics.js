@@ -3,6 +3,7 @@
  *
  * POST /metrics/listen   One finished listen. The app sends it once a play counts (30 seconds or half the song).
  * GET  /metrics/summary  Totals, most played, recent songs and the busiest hour.
+ * GET  /metrics/songs    Plays and last play of every song, and which songs are often played one after the other.
  */
 import { HttpError, jsonResponse, readJson, str } from "../common.js";
 
@@ -57,6 +58,24 @@ async function summary(db) {
   });
 }
 
+async function songs(db) {
+  const [plays, pairs] = await db.batch([
+    db.prepare("SELECT path, play_count, last_played_at FROM track_metrics ORDER BY last_played_at DESC LIMIT 10000"),
+    db.prepare(`
+      SELECT previous, path, COUNT(*) AS times FROM (
+        SELECT path, played_at, LAG(path) OVER (ORDER BY played_at) AS previous, LAG(played_at) OVER (ORDER BY played_at) AS previous_at
+        FROM (SELECT path, played_at FROM play_history ORDER BY played_at DESC LIMIT 5000)
+      ) WHERE previous <> path AND played_at - previous_at < 1200000
+      GROUP BY 1, 2 HAVING times > 1 ORDER BY times DESC LIMIT 1000
+    `)
+  ]);
+  return jsonResponse({
+    success: true,
+    songs: plays.results.map((row) => [row.path, row.play_count, row.last_played_at]),
+    pairs: pairs.results.map((row) => [row.previous, row.path, row.times])
+  });
+}
+
 /** Runs weekly: fold old history into hourly totals and forget old sync IDs. */
 export async function cleanUpHistory(db, now = Date.now()) {
   const cutoff = now - YEAR_MS;
@@ -68,6 +87,7 @@ export async function cleanUpHistory(db, now = Date.now()) {
     `).bind(cutoff),
     db.prepare("DELETE FROM play_history WHERE played_at < ?").bind(cutoff),
     db.prepare("DELETE FROM sync_ops WHERE applied_at < ?").bind(now - 8 * WEEK_MS),
+    db.prepare("DELETE FROM playback WHERE updated_at < ?").bind(now - 8 * WEEK_MS),
     db.prepare("DELETE FROM ingest_items WHERE created_at < ?").bind(now - 26 * WEEK_MS),
     db.prepare("DELETE FROM ingest_runs WHERE created_at < ?").bind(now - 26 * WEEK_MS)
   ]);
@@ -78,5 +98,6 @@ export async function handleMetrics(request, env, url) {
     return recordListen(env.DB, await readJson(request));
   }
   if (request.method === "GET" && url.pathname === "/metrics/summary") return summary(env.DB);
+  if (request.method === "GET" && url.pathname === "/metrics/songs") return songs(env.DB);
   throw new HttpError(404, "Unknown metrics route.");
 }

@@ -6,12 +6,14 @@ import { toast } from "../lib/toast.js";
 import { VirtualList } from "../lib/virtual-list.js";
 import { hasWorker } from "../services/api.js";
 import { libraryChanged, trackFor } from "../services/library.js";
-import { offlineChanged, saveOffline, isDownloaded } from "../services/offline.js";
+import { isKept, setKept } from "../services/keep.js";
+import { offlineChanged, isSaved } from "../services/offline.js";
 import {
-  addToPlaylist, createPlaylist, deletePlaylist, FAVORITES, findPlaylist, itemsOf, playlistsChanged, QUEUE, removeFromPlaylist, replacePlaylist, sync, syncState, userPlaylists
+  addToPlaylist, createPlaylist, deletePlaylist, FAVORITES, findPlaylist, itemsOf, playlistsChanged, QUEUE, removeFromPlaylist, replacePlaylist, smartPlaylists, sync, syncState, userPlaylists
 } from "../services/playlists.js";
 import { playerChanged, playFrom, state, upcoming } from "../player/player.js";
 import { confirmAction } from "./confirm.js";
+import { openSmart } from "./smart-sheet.js";
 import { createRow, ROW_HEIGHT, updateRow } from "./track-row.js";
 import { openPicker, openTrackMenu, playNext } from "./track-menu.js";
 
@@ -22,8 +24,9 @@ let openImport = () => {};
 const sheet = createSheet($("playlists-sheet"), {
   onOpen(options = {}) {
     tab = options.tab || tab;
-    openId = null;
+    openId = options.id || null;
     draw();
+    if (openId) list.scrollTo(0);
     sync();
   }
 });
@@ -41,10 +44,11 @@ const list = new VirtualList(scroller, {
   create: () => createRow({ onOpen: play, trailing: [["x", "Remove", remove]] }),
   update(row, item) {
     updateRow(row, item);
-    if (item.fromList) row.parts.buttons[0].hidden = true; // belongs to the folder or playlist, not to the queue
+    if (item.fromList || isSmart(openId)) row.parts.buttons[0].hidden = true; // belongs to the folder or playlist, not to the queue
   }
 });
 
+const isSmart = (id) => Boolean(id && findPlaylist(id)?.rules);
 const songsOf = (id) => itemsOf(id).map(trackFor);
 
 function play(track) {
@@ -59,7 +63,7 @@ function draw() {
   if (!sheet.isOpen) return;
   const queue = itemsOf(QUEUE);
   setText($("queue-count"), queue.length);
-  setText($("playlists-count"), userPlaylists().length);
+  setText($("playlists-count"), userPlaylists().length + smartPlaylists().length);
   for (const item of $("playlists-sheet").querySelectorAll("[data-tab]")) item.setAttribute("aria-selected", item.dataset.tab === tab);
   setText($("playlists-subtitle"), !hasWorker() ? "Saved on this device. Add the Worker to sync."
     : syncState.error ? `Not synced yet. ${syncState.error.message}`
@@ -113,7 +117,11 @@ function drawCards() {
   };
   cards.replaceChildren(
     card(findPlaylist(FAVORITES) || { id: FAVORITES, name: "Liked Songs", items: [] }, icon("heart", "w-4 h-4 text-like filled")),
-    ...userPlaylists().map((playlist) => card(playlist, icon("list-music")))
+    ...userPlaylists().map((playlist) => card(playlist, icon("list-music"))),
+    el("div", { class: "flex items-center justify-between gap-2 pt-3" }, el("h3", { class: "section-title" }, "Smart playlists"),
+      button("wand-sparkles", "New", () => openSmart(null, (id) => { openId = id; draw(); }))),
+    ...smartPlaylists().map(({ id, name }) => card({ id, name, items: itemsOf(id) }, icon("wand-sparkles"))),
+    smartPlaylists().length ? "" : el("p", { class: "hint" }, "They fill themselves, for example with liked songs you have not played for a month.")
   );
 }
 
@@ -127,13 +135,18 @@ function drawPlaylist() {
   const { name } = findPlaylist(openId) || { name: "Liked Songs" };
   const tracks = songsOf(openId);
   const id = openId;
+  const smart = isSmart(id);
+  const kept = isKept(id);
   toolbar.replaceChildren(
     el("div", { class: "-ml-2 flex min-w-0 basis-full items-center gap-1 sm:flex-1 sm:basis-0" }, // its own line on phones, so the name stays readable
       el("button", { type: "button", class: "btn-icon", title: "All playlists", "aria-label": "All playlists", onclick: () => { openId = null; draw(); } }, icon("arrow-left", "w-5 h-5")),
       el("h3", { class: "min-w-0 truncate text-sm font-bold text-heading" }, name)),
     button("play", "Play", () => playAll(id), "btn-primary"),
-    el("button", { type: "button", class: "btn-icon", title: "Keep on this device", "aria-label": "Keep this playlist on this device", onclick: () => keepAll(tracks) }, icon("cloud-download")),
-    id === FAVORITES ? "" : el("button", { type: "button", class: "btn-icon", title: "Download songs into this playlist", "aria-label": "Download songs into this playlist", onclick: () => openImport({ playlistId: id }) }, icon("download")),
+    el("button", {
+      type: "button", class: "btn-icon", title: "Keep on this device", "aria-label": "Keep this playlist on this device", "aria-pressed": String(kept), onclick: () => keep(id, tracks)
+    }, icon(kept ? "circle-check" : "cloud-download", kept ? "w-5 h-5 text-good" : "w-4 h-4")),
+    smart ? el("button", { type: "button", class: "btn-icon", title: "Edit rules", "aria-label": "Edit rules", onclick: () => openSmart(findPlaylist(id)) }, icon("pencil")) : "",
+    id === FAVORITES || smart ? "" : el("button", { type: "button", class: "btn-icon", title: "Download songs into this playlist", "aria-label": "Download songs into this playlist", onclick: () => openImport({ playlistId: id }) }, icon("download")),
     id === FAVORITES ? "" : el("button", { type: "button", class: "btn-icon", title: "Delete playlist", "aria-label": "Delete playlist", onclick: () => removeList(id, name) }, icon("trash-2"))
   );
   list.setItems(tracks);
@@ -145,22 +158,13 @@ async function removeList(id, name) {
   deletePlaylist(id);
 }
 
-async function keepAll(tracks) {
-  const wanted = tracks.filter((track) => !track.missing && !isDownloaded(track.path));
-  if (!wanted.length) return toast("These songs are already on this device.");
-  toast(`Downloading ${plural(wanted.length, "song")}…`);
-  let failed = 0;
-  for (const track of wanted) { // one after another, so playback keeps enough bandwidth
-    try {
-      await saveOffline(track, { pinned: true });
-    } catch (err) {
-      failed += 1;
-      if (err.name === "QuotaExceededError" || !navigator.onLine) {
-        return toast(navigator.onLine ? "There is not enough space on this device." : "You are offline. The download stopped.");
-      }
-    }
-  }
-  return toast(failed ? `${plural(failed, "song")} could not be downloaded.` : "The playlist is ready offline.");
+function keep(id, tracks) {
+  const on = !isKept(id);
+  setKept(id, on);
+  draw();
+  if (!on) return toast("No longer kept. Its songs stay until newer ones need the space.");
+  const missing = tracks.filter((track) => !track.missing && !isSaved(track.path)).length;
+  return toast(missing ? `Downloading ${plural(missing, "song")}. Songs you add later follow by themselves.` : "Kept on this device, with songs you add later.");
 }
 
 export function startPlaylists(actions) {

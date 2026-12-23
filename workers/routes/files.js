@@ -50,6 +50,29 @@ async function linkTo(env, path) {
   return jsonResponse({ success: true, url: url.href, expiresAt: expires || Date.now() + DEFAULT_LIFETIME_MS });
 }
 
+/**
+ * Deletes songs for good, with their covers and metadata. Returns the songs that are gone. A file that
+ * was already missing counts as deleted.
+ */
+export async function deleteFiles(env, paths, extras) {
+  if (!env.HF_TOKEN) throw new HttpError(503, "The HF_TOKEN secret is not set on the Worker.");
+  let response;
+  try {
+    response = await fetch(`${HUB}/api/buckets/${bucketOf(env)}/batch`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${env.HF_TOKEN}`, "Content-Type": "application/x-ndjson" },
+      body: [...paths, ...extras].map((path) => `${JSON.stringify({ type: "deleteFile", path })}\n`).join("")
+    });
+  } catch (_) {
+    throw new HttpError(502, "Hugging Face did not answer.");
+  }
+  if (response.status !== 200 && response.status !== 422) throw new HttpError(502, `Hugging Face could not delete the files (${response.status}).`);
+  const { failed = [] } = await response.json().catch(() => ({}));
+  if (response.status === 422 && !failed.length) throw new HttpError(502, "Hugging Face could not delete the files (422).");
+  const kept = new Set(failed.filter((item) => !/not found|not exist|no such/i.test(item.error)).map((item) => item.path));
+  return paths.filter((path) => !kept.has(path));
+}
+
 export async function handleFiles(request, env, url) {
   if (request.method === "GET" && url.pathname === "/files") return listPage(env, url.searchParams.get("cursor"));
   if (request.method === "GET" && url.pathname === "/files/link") return linkTo(env, url.searchParams.get("path"));

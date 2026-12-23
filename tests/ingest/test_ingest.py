@@ -197,11 +197,11 @@ def test_token_comes_from_the_worker_and_is_hidden(monkeypatch, capsys):
         return Answer()
 
     monkeypatch.setattr(logger.urllib.request, "urlopen", urlopen)
-    assert logger.fetch_hf_token() == ""  # a run that the app did not start
+    assert logger.fetch_hf_token() == ("", [])  # a run that the app did not start
     monkeypatch.setattr(logger, "CF_WORKER_URL", "https://w.test/ingest/update")
     monkeypatch.setattr(logger, "CF_WORKER_TOKEN", "run-token")
     monkeypatch.setattr(logger, "JOB_ID", "run_1")
-    assert logger.fetch_hf_token() == "hf_from_worker"
+    assert logger.fetch_hf_token() == ("hf_from_worker", [])
     assert sent == [("https://w.test/ingest/token", "Bearer run-token", b'{"run_id": "run_1"}')]
     assert capsys.readouterr().out == "::add-mask::hf_from_worker\n"
 
@@ -294,3 +294,21 @@ def test_yt_dlp_errors_are_sorted_into_gone_and_worth_a_retry(tmp_path, monkeypa
     blocked = answer("ERROR: [youtube] x: Sign in to confirm you're not a bot")
     assert blocked.bot_blocked and not blocked.worth_retrying
     assert answer("", "File is larger than max-filesize (3 > 2 bytes). Aborting.").status == "filtered"
+
+
+def test_songs_deleted_in_the_app_can_be_downloaded_again():
+    rows = [
+        {"id": "aaaaaaaaaaa", "path": "Gone.m4a", "ingested_at": 100},
+        {"id": "bbbbbbbbbbb", "path": "Again.m4a", "ingested_at": 900},
+        {"id": "ccccccccccc", "path": "Stays.m4a", "ingested_at": 100},
+    ]
+    ledger = b"youtube aaaaaaaaaaa audio\nyoutube aaaaaaaaaaa\nyoutube bbbbbbbbbbb audio\nyoutube ccccccccccc audio\n"
+    api = FakeApi({"downloads.json": json.dumps(rows).encode(), "all_songs.txt": ledger})
+    library = Library(Bucket("b", "t", api))
+    library.load()
+    library.forget([{"path": "Gone.m4a", "at": 500}, {"path": "Again.m4a", "at": 500}])
+    assert not library.has("aaaaaaaaaaa", "audio")
+    assert library.has("bbbbbbbbbbb", "audio")  # downloaded again after it was deleted
+    library.save()  # smaller than before, and that is right
+    assert [e["path"] for e in json.loads(api.files["downloads.json"])] == ["Again.m4a", "Stays.m4a"]
+    assert b"aaaaaaaaaaa" not in api.files["all_songs.txt"]

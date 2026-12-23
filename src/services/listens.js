@@ -1,4 +1,5 @@
 import { api, hasWorker } from "./api.js";
+import { countListen } from "./stats.js";
 
 const KEY = "trove_unsent_listens";
 let sending = false;
@@ -12,6 +13,7 @@ export const countsAsListen = (seconds, duration) => seconds >= 30 || (duration 
 
 export function recordListen(track, seconds, duration, completed) {
   if (!countsAsListen(seconds, duration)) return;
+  countListen(track.path);
   const now = new Date();
   const listen = {
     path: track.path, title: track.title, artist: track.artist, duration: Math.round(duration),

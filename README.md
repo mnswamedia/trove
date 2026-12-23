@@ -13,6 +13,10 @@ A personal music and video library that runs in the browser. Songs are stored in
 
 - **Playing a song:** the app asks the Worker for a link. The Worker gets one from Hugging Face that works for about an hour, and the song then goes straight from Hugging Face to the device. No audio passes through Cloudflare.
 - **Downloading:** the app asks the Worker, the Worker starts the `ingest.yml` workflow, and the workflow uploads the files and reports progress back to the Worker. Each run gets its own token, which stops working when the run ends. The runner uses it to collect the Hugging Face token, which works only once per run.
+- **Corrections and the trash:** edited titles, own covers and deleted songs are kept in the Worker's database and applied over the file list, so all of it can be undone. Files are deleted from Hugging Face only with "Delete for good" in the trash. The next download run then forgets those songs, so they can be downloaded again.
+- **Home, smart playlists and "Never stop playing":** all of it is worked out on the device from the library and the play counts (`src/services/mixes.js`).
+- **Continue on another device:** while playing, a device tells the Worker the song and position once a minute and at every pause.
+- **Kept playlists:** a playlist can be kept on a device. Songs that are added later are downloaded too.
 - **Playlists, likes and the queue:** every edit is a small change with an ID. It applies on the device at once and is sent to the Worker when there is a connection.
 
 ### What is in the bucket

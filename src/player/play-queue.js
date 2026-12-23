@@ -96,6 +96,18 @@ export class PlayQueue {
     return this.current;
   }
 
+  /** Adds songs at the end of the list, for when it runs out. */
+  extend(paths) {
+    const start = this.list.length;
+    this.list = [...this.list, ...paths];
+    this.order = [...this.order, ...paths.map((_, index) => start + index)];
+  }
+
+  /** The last songs that were played, for not repeating them. */
+  recent(limit = 50) {
+    return [this.current, ...this.history.slice(-limit).map((entry) => entry.path)];
+  }
+
   /** Songs that follow in the list, for the "Up Next" view. */
   upcoming(limit = 50) {
     return this.order.slice(this.position + 1, this.position + 1 + limit).map((index) => this.list[index]);

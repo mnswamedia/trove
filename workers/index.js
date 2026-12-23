@@ -8,8 +8,10 @@
 import { HttpError, handleCors, jsonResponse, requireApiKey } from "./common.js";
 import { handleFiles } from "./routes/files.js";
 import { checkActiveRuns, handleIngest, handleIngestUpdate, handleRunnerToken } from "./routes/ingest.js";
+import { handleLibrary } from "./routes/library.js";
 import { handleLyrics } from "./routes/lyrics.js";
 import { cleanUpHistory, handleMetrics } from "./routes/metrics.js";
+import { handlePlayback } from "./routes/playback.js";
 import { handlePlaylists } from "./routes/playlists.js";
 import { handleRecommendations } from "./routes/recommendations.js";
 import { ensureSchema } from "./schema.js";
@@ -20,7 +22,9 @@ const ROUTES = {
   lyrics: handleLyrics,
   recommendations: handleRecommendations,
   ingest: handleIngest,
-  files: handleFiles
+  files: handleFiles,
+  library: handleLibrary,
+  playback: handlePlayback
 };
 
 async function route(request, env, ctx) {

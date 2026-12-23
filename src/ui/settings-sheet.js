@@ -7,7 +7,8 @@ import { clearCovers } from "../services/covers.js";
 import * as db from "../services/db.js";
 import { checkIngest, startIngest } from "../services/ingest.js";
 import { forgetLibrary, library, refreshLibrary } from "../services/library.js";
-import { offlineChanged, offlineUsage, removeAllOffline, removeOffline, trimAutomaticCopies } from "../services/offline.js";
+import { offlineChanged, offlineUsage, removeAllOffline, removeKind, trimAutomaticCopies } from "../services/offline.js";
+import { forgetKept } from "../services/keep.js";
 import { exportPlaylists, importPlaylists, sync } from "../services/playlists.js";
 import { cleanWorkerUrl, dropLegacySecrets, hasLegacySecrets, saveSettings, settings, shareAccount } from "../services/settings.js";
 import { sendListens } from "../services/listens.js";
@@ -29,6 +30,8 @@ function fill() {
   $("set-key").value = settings.workerKey;
   $("set-normalize").checked = settings.normalize;
   $("set-crossfade").value = settings.crossfade;
+  $("set-endless").checked = settings.endless;
+  $("set-start").value = settings.startTab;
   $("set-autosave").checked = settings.autoSave;
   setSlider($("set-limit"), settings.autoSaveLimitMb);
   drawLimit();
@@ -56,6 +59,7 @@ async function saveAccount(event) {
     if (newLibrary) {
       stopPlayer();
       await Promise.all([forgetLibrary(), removeAllOffline(), clearCovers()]);
+      await forgetKept();
     }
     saveSettings(next);
     $("set-worker").value = workerUrl;
@@ -109,9 +113,9 @@ function drawStorage() {
     el("button", { type: "button", class: "btn shrink-0", disabled: !enabled, onclick: run }, label));
   $("storage-actions").replaceChildren(
     row("Songs you downloaded", `${plural(downloads, "song")}, ${formatBytes(downloadBytes)}`, "Remove", async () => {
-      if (await confirmAction("Remove downloads?", `${plural(downloads, "song")} will be removed from this device. They stay in your library.`, "Remove")) await removeKind(true);
+      if (await confirmAction("Remove downloads?", `${plural(downloads, "song")} will be removed from this device. They stay in your library. Playlists are no longer kept here.`, "Remove")) await remove(false);
     }, downloads > 0),
-    row("Songs kept after listening", `${plural(automatic, "song")}, ${formatBytes(automaticBytes)}`, "Clear", () => removeKind(false), automatic > 0),
+    row("Songs kept after listening", `${plural(automatic, "song")}, ${formatBytes(automaticBytes)}`, "Clear", () => remove(true), automatic > 0),
     row("Covers and lyrics", "They load again when needed.", "Clear", async () => {
       await Promise.all([clearCovers(), db.clear("lyrics")]);
       toast("Covers and lyrics cleared.");
@@ -121,8 +125,9 @@ function drawStorage() {
   );
 }
 
-async function removeKind(pinned) {
-  await removeOffline((await db.getAll("media_info")).filter((row) => row.pinned === pinned).map((row) => row.path));
+async function remove(automatic) {
+  await removeKind(automatic);
+  if (!automatic) await forgetKept();
   toast("Removed from this device.");
 }
 
@@ -176,6 +181,8 @@ export function startSettings() {
   }
   $("set-normalize").addEventListener("change", ({ target }) => saveSettings({ normalize: target.checked }));
   $("set-crossfade").addEventListener("change", ({ target }) => saveSettings({ crossfade: Number(target.value) }));
+  $("set-endless").addEventListener("change", ({ target }) => saveSettings({ endless: target.checked }));
+  $("set-start").addEventListener("change", ({ target }) => saveSettings({ startTab: target.value }));
   $("set-autosave").addEventListener("change", ({ target }) => saveSettings({ autoSave: target.checked }));
   $("set-limit").addEventListener("input", ({ target }) => { setSlider(target, target.value); drawLimit(); });
   $("set-limit").addEventListener("change", ({ target }) => {

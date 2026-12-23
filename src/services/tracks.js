@@ -48,18 +48,45 @@ export function buildTrack(file, row, coverPaths = new Set()) {
   const cover = row?.cover_path || `covers/${stemOf(name)}.jpg`;
   const title = row?.title || guess.title;
   const artist = row?.title ? row.artist || "" : guess.artist;
-  return {
+  return withSearch({
     path, name, ext, kind, title, artist,
     folder: path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "",
     album: row?.album || "",
+    genre: row?.genre || "",
     duration: Number(row?.duration_seconds) || 0,
     size: file.size || Number(row?.size_bytes) || 0,
     addedAt: Number(row?.ingested_at) * 1000 || Date.parse(file.mtime || file.uploadedAt || "") || 0,
     youtubeId: videoIdOf(row) || guess.youtubeId,
     cover: playable && coverPaths.has(cover) ? cover : "",
-    lufs: typeof row?.loudness_lufs === "number" ? row.loudness_lufs : null,
-    search: `${title} ${artist} ${row?.album || ""} ${name}`.toLowerCase()
-  };
+    lufs: typeof row?.loudness_lufs === "number" ? row.loudness_lufs : null
+  });
+}
+
+const withSearch = (track) => ({ ...track, search: `${track.title} ${track.artist} ${track.album} ${track.name}`.toLowerCase() });
+
+/** Own covers live in the Worker's database. The number makes a new picture a new address. */
+export const OWN_COVER = "own/";
+
+/** Applies the corrections made in the app. Returns the library and the trash separately. */
+export function applyEdits(tracks, edits) {
+  const byPath = new Map(edits.map((edit) => [edit.path, edit]));
+  const result = { tracks: [], trash: [] };
+  for (const original of tracks) {
+    const edit = byPath.get(original.path);
+    if (!edit) {
+      result.tracks.push(original);
+      continue;
+    }
+    const { title, artist, album, cover_at: coverAt, trashed_at: trashedAt } = edit;
+    const track = withSearch({
+      ...original, title: title || original.title, artist: artist || original.artist, album: album || original.album,
+      cover: coverAt ? `${OWN_COVER}${coverAt}/${original.path}` : original.cover, original
+    });
+    if (trashedAt) result.trash.push({ ...track, trashedAt });
+    else result.tracks.push(track);
+  }
+  result.trash.sort((a, b) => b.trashedAt - a.trashedAt);
+  return result;
 }
 
 /** Combines the file list (what exists) with the manifest (what we know about it). */

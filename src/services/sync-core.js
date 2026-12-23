@@ -9,7 +9,7 @@ export function applyOps(playlists, ops) {
   for (const op of ops) {
     const id = op.playlistId;
     const list = byId.get(id) || (BUILT_IN[id] && { id, name: BUILT_IN[id], items: [] });
-    if (op.type === "save") byId.set(id, { items: [], ...list, id, name: op.name });
+    if (op.type === "save") byId.set(id, { items: [], ...list, id, name: op.name, ...(op.rules && { rules: op.rules }) });
     else if (op.type === "delete") byId.delete(id);
     else if (list) byId.set(id, { ...list, items: changeItems(list.items, op) });
   }

@@ -40,7 +40,7 @@ export const test = base.extend({
     const audio = tone(seconds);
     const env = { DB: createD1(), API_KEY: "test-key", HF_TOKEN: "hf_secret" };
     await ensureSchema(env.DB);
-    const hub = { requests: [], slow: new Set(), missing: new Set(), linkSeconds: 3600, files: songs.map(fileFor), titles: songs, env };
+    const hub = { requests: [], deleted: [], slow: new Set(), missing: new Set(), linkSeconds: 3600, files: songs.map(fileFor), titles: songs, env };
     const realFetch = globalThis.fetch;
     hub.internet = () => new Response("{}", { status: 404 });
     globalThis.fetch = async (url, init) => (String(url).startsWith("https://huggingface.co/") ? huggingFace(new URL(url), init) : hub.internet(String(url), init)); // what the Worker calls
@@ -52,6 +52,13 @@ export const test = base.extend({
         const more = start + 1000 < hub.files.length;
         return Response.json(hub.files.slice(start, start + 1000).map((path, i) => ({ type: "file", path, size: 1e6 + start + i })),
           { headers: more ? { Link: `<https://huggingface.co${url.pathname}?cursor=${start + 1000}>; rel="next"` } : {} });
+      }
+      if (url.pathname.endsWith("/batch")) {
+        const gone = init.body.trim().split("\n").map((line) => JSON.parse(line).path);
+        hub.titles = hub.titles.filter((_, i) => !gone.includes(hub.files[i]));
+        hub.files = hub.files.filter((path) => !gone.includes(path));
+        hub.deleted.push(...gone);
+        return Response.json({ failed: [] });
       }
       const path = decodeURIComponent(url.pathname.split("/resolve/")[1]);
       if (hub.missing.has(path)) return new Response("", { status: 404 });
@@ -67,7 +74,7 @@ export const test = base.extend({
         const answer = await worker.fetch(new Request(request.url(), {
           method: request.method(), headers: request.headers(), body: request.postData() ?? undefined
         }), env, { waitUntil() {} });
-        return route.fulfill({ status: answer.status, headers: Object.fromEntries(answer.headers), body: await answer.text() });
+        return route.fulfill({ status: answer.status, headers: Object.fromEntries(answer.headers), body: Buffer.from(await answer.arrayBuffer()) });
       }
       if (url.host !== "cdn.test") return route.fulfill({ status: 404, headers: cors });
       const path = decodeURIComponent(url.pathname.slice(1));
@@ -92,6 +99,7 @@ export const test = base.extend({
       await context.addInitScript(() => {
         if (localStorage.getItem("trove_test")) return;
         localStorage.setItem("trove_test", "1");
+        localStorage.setItem("trove_start_tab", "songs");
         localStorage.setItem("trove_worker_base_url", "https://worker.test");
         localStorage.setItem("trove_worker_token", "test-key");
       });

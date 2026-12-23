@@ -3,21 +3,28 @@ import { libraryChanged, loadSavedLibrary, refreshLibrary } from "./services/lib
 import { hasWorker } from "./services/api.js";
 import { checkIngest } from "./services/ingest.js";
 import { sendListens } from "./services/listens.js";
+import { startKeeping } from "./services/keep.js";
 import { loadOfflineIndex } from "./services/offline.js";
 import { loadPlaylists } from "./services/playlists.js";
-import { shareAccount } from "./services/settings.js";
+import { settingsChanged, shareAccount } from "./services/settings.js";
 import { checkForUpdate, startServiceWorker } from "./services/updates.js";
+import { loadStats, refreshStats } from "./services/stats.js";
+import { lookForOffer, startHandoff } from "./player/handoff.js";
 import { startMediaSession } from "./player/media-session.js";
 import { refreshCurrentTrack, restorePlayer } from "./player/player.js";
 import { openActivity, startActivity } from "./ui/activity.js";
 import { startEffects } from "./ui/effects-sheet.js";
-import { startExplorer } from "./ui/explorer.js";
+import { openGroup, showSongs, startExplorer } from "./ui/explorer.js";
+import { startHome } from "./ui/home.js";
 import { openImport, startImporter, takeSharedText } from "./ui/importer.js";
 import { startLyrics } from "./ui/lyrics-view.js";
 import { startPlayerView } from "./ui/player-view.js";
 import { openPlaylists, startPlaylists } from "./ui/playlists-sheet.js";
-import { openRelated, startRelated } from "./ui/related.js";
+import { openRelated, openSearch, startRelated } from "./ui/related.js";
 import { checkLegacySecrets, openSettings, startSettings } from "./ui/settings-sheet.js";
+import { startSmart } from "./ui/smart-sheet.js";
+import { startTrackEditor } from "./ui/track-editor.js";
+import { startTrackMenu } from "./ui/track-menu.js";
 
 function startTheme() {
   const root = document.documentElement;
@@ -50,7 +57,12 @@ function startHeader() {
 async function start() {
   startTheme();
   startHeader();
-  startExplorer({ openSettings, openImport });
+  const openArtist = (name) => openGroup("artist", name);
+  startHome({ openArtist, showSongs, openPlaylist: (id) => openPlaylists({ tab: "playlists", id }) });
+  startExplorer({ openSettings, openImport, openSearch });
+  startTrackMenu({ openArtist, openAlbum: (name) => openGroup("album", name) });
+  startTrackEditor();
+  startSmart();
   startPlaylists({ openImport });
   startImporter({ openActivity, openSettings });
   startActivity({ openImport });
@@ -58,18 +70,21 @@ async function start() {
   startLyrics();
   startEffects();
   startSettings();
-  startPlayerView();
+  startPlayerView({ openArtist });
   startMediaSession();
   libraryChanged.on(refreshCurrentTrack);
 
   await shareAccount().catch(() => {}); // before the service worker needs it
   startServiceWorker();
-  await Promise.all([loadSavedLibrary(), loadPlaylists().catch(console.error), loadOfflineIndex()]);
+  await Promise.all([loadSavedLibrary(), loadPlaylists().catch(console.error), loadOfflineIndex(), loadStats()]);
   restorePlayer();
   if (hasWorker()) refreshLibrary();
   takeSharedText();
   checkIngest();
-  sendListens();
+  sendListens().then(refreshStats);
+  startHandoff();
+  startKeeping();
+  settingsChanged.on((names) => { if (names.has("workerKey") || names.has("workerUrl")) { refreshStats(); lookForOffer(); } });
   checkLegacySecrets();
 }
 

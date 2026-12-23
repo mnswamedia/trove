@@ -91,7 +91,7 @@ test("the migration keeps existing playlists, likes and queue", async () => {
   assert.deepEqual(paths(result, "broken"), []);
   env.DB = createD1(sqlite); // another Worker instance: nothing is applied twice
   assert.deepEqual(paths(await call("GET", "/playlists"), "p"), ["b.m4a", "a.m4a"]);
-  assert.deepEqual(sqlite.prepare("SELECT name FROM d1_migrations").all().map((row) => row.name), ["0001_init.sql", "0002_sync.sql"]);
+  assert.deepEqual(sqlite.prepare("SELECT name FROM d1_migrations").all().map((row) => row.name), ["0001_init.sql", "0002_sync.sql", "0003_library.sql"]);
 });
 
 const VIDEO = "https://youtu.be/dQw4w9WgXcQ";
@@ -335,4 +335,80 @@ test("recommendations fall back to a search by title", async () => {
   }
   assert.equal(github.calls.find((body) => body.query).query, "Adele Hello");
   assert.equal((await call("GET", "/recommendations?videoId=")).status, 400);
+});
+
+test("corrections, covers and the trash can all be undone", async () => {
+  const edits = async () => (await call("GET", "/library/edits")).edits;
+  await call("PUT", "/library/edit", { path: "A.m4a", title: "New", artist: "Me" });
+  const image = "/9j/4AAQSkZJRg==";
+  assert.equal((await call("PUT", "/library/cover", { path: "A.m4a", image: "PHN2Zz4=" })).status, 400);
+  await call("PUT", "/library/cover", { path: "A.m4a", image });
+  const [row] = await edits();
+  assert.deepEqual([row.title, row.artist, row.album, row.cover_at > 0, row.trashed_at], ["New", "Me", "", true, null]);
+  const picture = await worker.fetch(new Request("https://api.test/library/cover?path=A.m4a", { headers: { Authorization: "Bearer key" } }), env);
+  assert.equal(picture.headers.get("Content-Type"), "image/jpeg");
+  assert.equal(Buffer.from(await picture.arrayBuffer()).toString("base64"), image);
+  await call("POST", "/library/trash", { paths: ["A.m4a", "B.m4a"] });
+  assert.deepEqual((await edits()).map((edit) => edit.trashed_at > 0), [true, true]);
+  await call("POST", "/library/restore", { paths: ["B.m4a", "A.m4a"] });
+  await call("PUT", "/library/cover", { path: "A.m4a", image: "" });
+  await call("PUT", "/library/edit", { path: "A.m4a" });
+  assert.deepEqual(await edits(), []);
+});
+
+test("only songs in the trash are deleted for good, and the downloader hears about it", async () => {
+  const sent = [];
+  let failed = [];
+  globalThis.fetch = async (url, init) => {
+    sent.push([String(url), init.body.trim().split("\n").map((line) => JSON.parse(line).path)]);
+    return Response.json({ failed });
+  };
+  const song = { path: "A.m4a", extras: ["covers/A.jpg", "metadata/A.json", "downloads.json"] };
+  assert.equal((await call("POST", "/library/purge", { songs: [song] })).status, 409);
+  assert.equal(sent.length, 0);
+  await call("POST", "/library/trash", { paths: ["A.m4a"] });
+  failed = [{ path: "A.m4a", error: "Bucket is busy" }];
+  assert.equal((await call("POST", "/library/purge", { songs: [song] })).status, 502);
+  assert.equal((await call("GET", "/library/edits")).edits.length, 1); // still in the trash
+  failed = [{ path: "covers/A.jpg", error: "File not found" }];
+  assert.deepEqual((await call("POST", "/library/purge", { songs: [song] })).edits, []);
+  assert.deepEqual(sent[1], ["https://huggingface.co/api/buckets/mnswa/trove_dataset/batch", ["A.m4a", "covers/A.jpg", "metadata/A.json"]]);
+  const { purgedSongs } = await import("../../workers/routes/library.js");
+  const [purged] = await purgedSongs(env.DB);
+  assert.ok(purged.path === "A.m4a" && Math.abs(purged.at - Date.now() / 1000) < 5);
+});
+
+test("devices share where they are", async () => {
+  await call("PUT", "/playback", { device: "pc", name: "Windows PC", path: "A.m4a", title: "A", position: 83, duration: 200, list: ["B.m4a"] });
+  await call("PUT", "/playback", { device: "pc", name: "Windows PC", path: "B.m4a", title: "B", position: 5, duration: 100, list: [] });
+  const { devices } = await call("GET", "/playback");
+  assert.deepEqual(devices.map(({ device, path, position, list }) => [device, path, position, list]), [["pc", "B.m4a", 5, []]]);
+  assert.equal((await call("PUT", "/playback", { device: "pc" })).status, 400);
+});
+
+test("play counts and songs that are played together", async () => {
+  for (const path of ["a", "b", "a", "b"]) {
+    await call("POST", "/metrics/listen", { path, title: path, seconds: 60 });
+    await new Promise((resolve) => setTimeout(resolve, 3));
+  }
+  const { songs: counts, pairs } = await call("GET", "/metrics/songs");
+  assert.deepEqual(counts.map(([path, plays]) => [path, plays]).sort(), [["a", 2], ["b", 2]]);
+  assert.deepEqual(pairs, [["a", "b", 2]]);
+});
+
+test("smart playlists keep their rules when they are renamed", async () => {
+  await sync(op("save", "s", { name: "Fresh", rules: { added: 7 } }));
+  const { playlists } = await sync(op("save", "s", { name: "New" }));
+  assert.deepEqual([playlists[0].name, playlists[0].rules], ["New", { added: 7 }]);
+});
+
+test("searches YouTube page by page", async () => {
+  const card = (id) => ({ videoRenderer: { videoId: id, title: { runs: [{ text: `Title ${id}` }] } } });
+  const more = { continuationItemRenderer: { continuationEndpoint: { continuationCommand: { token: "next" } } } };
+  globalThis.fetch = async (url, init) => Response.json(JSON.parse(init.body).continuation
+    ? { onResponseReceivedCommands: [{ items: [card("video000002")] }] } : { contents: [card("video000001"), more] });
+  const first = await call("GET", "/recommendations/search?q=hello");
+  assert.deepEqual([first.videos.map((video) => video.id), first.continuation_token], [["video000001"], "next"]);
+  const second = await call("GET", "/recommendations/search?continuation=next");
+  assert.deepEqual([second.videos.map((video) => video.id), second.continuation_token], [["video000002"], null]);
 });

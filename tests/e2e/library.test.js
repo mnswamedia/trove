@@ -1,0 +1,207 @@
+import { readFile } from "node:fs/promises";
+import { expect, test } from "./app.js";
+
+const tab = (page, name) => page.locator(`#nav-tabs [data-tab="${name}"]`).click();
+const listen = (hub, path, plays, daysAgo) => hub.env.DB.prepare(`INSERT INTO track_metrics
+  (path, title, artist, play_count, first_played_at, last_played_at) VALUES (?1, ?1, '', ?2, 1, ?3)`).bind(path, plays, Date.now() - daysAgo * 86400000).run();
+const video = (id, title) => ({ videoRenderer: { videoId: id, title: { runs: [{ text: title }] } } });
+
+test("Home shows what was played, and starts it", async ({ app }) => {
+  const { page, hub } = app;
+  await listen(hub, "Time.m4a", 9, 1);
+  await listen(hub, "Perfect.m4a", 4, 60);
+  await page.evaluate(() => localStorage.setItem("trove_start_tab", "home"));
+  await page.reload();
+  const shelf = (name) => page.getByRole("region", { name });
+  await expect(shelf("Continue listening").locator(".home-card").first()).toContainText("Time");
+  await expect(shelf("Most played").locator(".home-card")).toHaveCount(2);
+  await expect(shelf("Not played in a while").locator(".home-card")).toContainText(["Perfect"]);
+  await expect(shelf("Recently added").locator(".home-card").first()).toContainText("Blinding Lights");
+  await shelf("Not played in a while").locator(".home-card").first().click();
+  await app.playing("Perfect");
+  await page.locator("#search").fill("time");
+  await expect(app.row("Time").first()).toBeVisible();
+  await page.locator("#search-clear").click();
+  await expect(shelf("Most played")).toBeVisible();
+});
+
+test("artists have their own page, also from the player", async ({ app }) => {
+  const { page } = app;
+  await tab(page, "artists");
+  await app.row("Artist 3").locator("button").first().click();
+  await expect(page.locator("#group-name")).toHaveText("Artist 3");
+  await expect(page.locator(".row:visible")).toHaveCount(1);
+  await page.locator("#group-play").click();
+  await app.playing("Levitating");
+  await page.goBack();
+  await expect(app.row("Artist 5")).toBeVisible();
+  await tab(page, "songs");
+  await page.locator("#bar-open").click();
+  await page.locator("#player-artist").click();
+  await expect(page.locator("#player")).toBeHidden();
+  await expect(page.locator("#group-name")).toHaveText("Artist 3");
+  await page.locator("#group-back").click();
+  await expect(page.locator("#group-bar")).toBeHidden();
+  await tab(page, "albums");
+  await expect(page.locator("#library-empty")).toContainText("No albums yet");
+});
+
+test("a song that is missing can be found on YouTube", async ({ app }) => {
+  const { page, hub } = app;
+  hub.internet = (url) => Response.json(url.includes("/search") ? { contents: [video("video000003", "Levitating again"), video("aaaaaaaaaaa", "Brand new")] } : {});
+  await page.locator("#search").fill("brand");
+  await page.getByRole("button", { name: "Search YouTube" }).click();
+  await expect(page.locator("#related-subtitle")).toHaveText('Results for "brand"');
+  await expect(page.locator("#related-body")).toContainText("Brand new");
+  await expect(page.locator("#related-body")).toContainText("In your library");
+  await page.goBack();
+  await expect(page.locator("#related-sheet")).toBeHidden();
+  await page.locator("#search").fill("levi");
+  await app.row("Search YouTube for").locator("button").first().click();
+  await expect(page.locator("#related-body")).toContainText("Levitating again");
+});
+
+test.describe("short songs", () => {
+  test.use({ seconds: 6 });
+  test("goes on with songs from the library when the list ends", async ({ app }) => {
+    const { page } = app;
+    await page.locator("#search").fill("hello");
+    await expect(page.locator(".row:visible")).toHaveCount(2); // the song and the YouTube search
+    await app.play("Hello");
+    await app.playing("Hello");
+    await expect(page.locator("#bar-title")).not.toHaveText("Hello", { timeout: 12000 });
+    await expect.poll(app.progress).toBeGreaterThan(0.2);
+  });
+});
+
+test("details and cover can be corrected and put back", async ({ app }) => {
+  const { page } = app;
+  const edit = async (name) => {
+    await app.row(name).getByTitle("More").click();
+    await page.getByRole("menuitem", { name: "Edit details" }).click();
+  };
+  await edit("Hello");
+  await page.locator("#edit-title").fill("Hello again");
+  await page.locator("#edit-album").fill("25");
+  await page.locator("#edit-file").setInputFiles({ name: "x.png", mimeType: "image/png", buffer: await readFile("public/icons/icon-192x192.png") });
+  await expect(page.locator("#edit-cover")).toBeVisible();
+  await page.locator("#edit-save").click();
+  await expect(app.row("Hello again")).toContainText("Artist 2");
+  await expect(app.row("Hello again").locator("img")).toBeVisible();
+  await page.reload();
+  await expect(app.row("Hello again").locator("img")).toBeVisible();
+  await tab(page, "albums");
+  await expect(app.row("25")).toBeVisible();
+  await tab(page, "songs");
+  await edit("Hello again");
+  await page.locator("#edit-reset").click();
+  await page.locator("#edit-cover-original").click();
+  await page.locator("#edit-save").click();
+  await expect(app.row("Hello again")).toHaveCount(0);
+  await expect(app.row("Hello").locator("img")).toBeHidden();
+});
+
+test("songs go to the trash first, and only from there away for good", async ({ app }) => {
+  const { page, hub } = app;
+  const trash = async (name) => {
+    await app.row(name).getByTitle("More").click();
+    await page.getByRole("menuitem", { name: "Move to trash" }).click();
+    await expect(app.row(name)).toHaveCount(0);
+  };
+  await trash("Hello");
+  await page.locator("#toast").getByRole("button", { name: "Undo" }).click();
+  await expect(app.row("Hello")).toBeVisible();
+  await trash("Hello");
+  await trash("Time");
+  expect(hub.deleted).toEqual([]);
+  await page.locator("#menu-btn").click();
+  await page.locator("#trash-btn").click();
+  await page.locator("#trash-body").getByRole("button", { name: "Restore" }).first().click();
+  await expect(page.locator("#trash-subtitle")).toContainText("1 song");
+  await page.getByRole("button", { name: "Delete Hello for good" }).click();
+  await page.locator("#confirm-ok").click();
+  await expect(page.locator("#trash-subtitle")).toHaveText("Empty");
+  expect(hub.deleted).toEqual(["Hello.m4a", "metadata/Hello.json"]);
+  await page.goBack();
+  await page.locator("#menu-btn").click();
+  await page.locator("#refresh-btn").click();
+  await expect(app.row("Time")).toBeVisible();
+  await expect(app.row("Hello")).toHaveCount(0);
+});
+
+test("a smart playlist fills itself", async ({ app }) => {
+  const { page, hub } = app;
+  await page.locator("#playlists-btn").click();
+  await page.locator('#playlists-sheet [data-tab="playlists"]').click();
+  await page.getByRole("button", { name: "New", exact: true }).click();
+  await page.getByRole("button", { name: "Never played" }).click();
+  await page.locator("#smart-artist").fill("artist 4");
+  await expect(page.locator("#smart-count")).toContainText("1 song right now");
+  await page.locator("#smart-form").getByRole("button", { name: "Save" }).click();
+  await expect(page.locator("#playlists-body .row:visible")).toHaveCount(1);
+  await expect(page.locator("#playlists-body .row:visible")).toContainText("Perfect");
+  await expect.poll(async () => (await hub.env.DB.prepare("SELECT rules_json FROM playlists WHERE rules_json IS NOT NULL").all()).results.length).toBe(1);
+  await page.getByRole("button", { name: "Edit rules" }).click();
+  await page.locator("#smart-artist").fill("");
+  await page.locator("#smart-form").getByRole("button", { name: "Save" }).click();
+  await expect(page.locator("#playlists-body .row:visible")).not.toHaveCount(1);
+});
+
+test("a kept playlist downloads songs that are added later", async ({ app }) => {
+  const { page } = app;
+  const save = async (name, list) => {
+    await app.row(name).getByTitle("More").click();
+    await page.getByRole("menuitem", { name: "Save to playlist" }).click();
+    if (list) await page.locator("#picker-body").getByText(list).click();
+    else {
+      await page.locator("#picker-name").fill("Trip");
+      await page.getByRole("button", { name: "Create" }).click();
+    }
+    await expect(page.locator("#toast")).toContainText("Saved to");
+  };
+  const here = (name) => expect(page.locator("#library-list").locator(app.row(name)).locator(".text-good")).toBeVisible();
+  const notHere = (name) => expect(page.locator("#library-list").locator(app.row(name)).locator(".text-good")).toBeHidden();
+  await save("Hello");
+  await page.locator("#playlists-btn").click();
+  await page.locator('#playlists-sheet [data-tab="playlists"]').click();
+  await page.locator("#playlists-body").getByText("Trip").click();
+  const keep = page.getByRole("button", { name: "Keep this playlist on this device" });
+  await keep.click();
+  await expect(keep).toHaveAttribute("aria-pressed", "true");
+  await page.goBack();
+  await here("Hello");
+  await notHere("Time");
+  await save("Time", "Trip");
+  await here("Time");
+  await page.reload();
+  await here("Time");
+  await page.locator("#playlists-btn").click();
+  await page.locator('#playlists-sheet [data-tab="playlists"]').click();
+  await page.locator("#playlists-body").getByText("Trip").click();
+  await keep.click();
+  await page.goBack();
+  await notHere("Time");
+});
+
+test("another device can go on where this one stopped", async ({ app }) => {
+  const { page, hub } = app;
+  await app.play("Levitating");
+  await expect.poll(app.progress).toBeGreaterThan(0.2);
+  await page.locator("#bar-seek").fill("30");
+  await expect.poll(app.progress).toBeGreaterThan(30.1);
+  await page.locator("#bar-play").click();
+  const rows = async () => (await hub.env.DB.prepare("SELECT path, position, list_json FROM playback").all()).results;
+  await expect.poll(async () => (await rows())[0]?.position).toBeGreaterThanOrEqual(30);
+  expect(JSON.parse((await rows())[0].list_json)[0]).toBe("Perfect.m4a");
+  await page.evaluate(() => {
+    localStorage.removeItem("trove_device_id"); // now this is a different device
+    localStorage.removeItem("trove_playback_state");
+    localStorage.setItem("trove_start_tab", "home");
+  });
+  await page.reload();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await app.playing("Levitating");
+  await expect.poll(app.progress).toBeGreaterThan(30.1);
+  await page.locator("#bar-next").click();
+  await app.playing("Perfect");
+});

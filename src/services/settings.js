@@ -15,6 +15,8 @@ const FIELDS = {
   lyricsRoman: ["trove_lyrics_show_roman", true],
   lyricsMeaning: ["trove_lyrics_show_meaning", true],
   autoSave: ["trove_auto_save", true],
+  endless: ["trove_endless", true],
+  startTab: ["trove_start_tab", "home"],
   autoSaveLimitMb: ["trove_auto_save_mb", 500]
 };
 

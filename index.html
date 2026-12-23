@@ -31,17 +31,19 @@
         <div id="main-menu" popover role="menu" class="menu">
           <button type="button" class="menu-item" role="menuitemradio" aria-checked="false" id="theme-btn"><i data-icon="moon" class="w-4 h-4 text-muted"></i><span>Dark theme</span><i data-icon="check" class="check"></i></button>
           <button type="button" class="menu-item" role="menuitem" id="refresh-btn"><i data-icon="refresh-cw" class="w-4 h-4 text-muted"></i><span>Refresh library</span></button>
+          <button type="button" class="menu-item" role="menuitem" id="trash-btn"><i data-icon="trash-2" class="w-4 h-4 text-muted"></i><span>Trash</span></button>
           <button type="button" class="menu-item" role="menuitem" data-open="settings"><i data-icon="settings" class="w-4 h-4 text-muted"></i><span>Settings</span></button>
         </div>
       </div>
     </header>
+      <div id="nav-tabs" class="tabs" role="tablist" aria-label="Library view"><button type="button" role="tab" class="tab" data-tab="home">Home</button><button type="button" role="tab" class="tab" data-tab="songs">Songs</button><button type="button" role="tab" class="tab" data-tab="artists">Artists</button><button type="button" role="tab" class="tab" data-tab="albums">Albums</button></div>
       <div class="flex shrink-0 items-center justify-between gap-1.5 sm:gap-2">
         <div class="relative min-w-0 flex-1 sm:max-w-80">
           <i data-icon="search" class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-faint"></i>
           <input id="search" type="search" placeholder="Search songs…" aria-label="Search songs" autocomplete="off" enterkeyhint="search" class="input search rounded-lg py-1 pl-8 sm:text-sm [&::-webkit-search-cancel-button]:hidden">
           <button id="search-clear" type="button" hidden class="btn-icon absolute right-0 top-0 h-full w-9" title="Clear search" aria-label="Clear search"><i data-icon="x" class="w-3.5 h-3.5"></i></button>
         </div>
-        <div class="flex shrink-0 items-center gap-1.5 sm:gap-2">
+        <div id="list-tools" class="flex shrink-0 items-center gap-1.5 sm:gap-2">
           <button id="filter-btn" type="button" class="btn-tool" aria-label="Filter by type" title="Filter by type"><i data-icon="layers" class="w-3.5 h-3.5 text-muted"></i><span id="filter-label" class="hidden sm:inline">All</span></button>
           <div id="filter-menu" popover role="menu" class="menu"><div class="menu-title">Show</div>
             <button type="button" class="menu-item" role="menuitemradio" aria-checked="false" data-filter="all"><i data-icon="layers" class="w-4 h-4 text-muted"></i><span>All files</span><i data-icon="check" class="check"></i></button><button type="button" class="menu-item" role="menuitemradio" aria-checked="false" data-filter="music"><i data-icon="music" class="w-4 h-4 text-muted"></i><span>Music</span><i data-icon="check" class="check"></i></button><button type="button" class="menu-item" role="menuitemradio" aria-checked="false" data-filter="video"><i data-icon="video" class="w-4 h-4 text-muted"></i><span>Video</span><i data-icon="check" class="check"></i></button><button type="button" class="menu-item" role="menuitemradio" aria-checked="false" data-filter="document"><i data-icon="file-text" class="w-4 h-4 text-muted"></i><span>Documents</span><i data-icon="check" class="check"></i></button><button type="button" class="menu-item" role="menuitemradio" aria-checked="false" data-filter="image"><i data-icon="image" class="w-4 h-4 text-muted"></i><span>Images</span><i data-icon="check" class="check"></i></button><button type="button" class="menu-item" role="menuitemradio" aria-checked="false" data-filter="other"><i data-icon="file" class="w-4 h-4 text-muted"></i><span>Other</span><i data-icon="check" class="check"></i></button><button id="saved-item" type="button" class="menu-item border-t border-line" role="menuitemcheckbox" aria-checked="false"><i data-icon="cloud-download" class="w-4 h-4 text-muted"></i><span>Only on this device</span><i data-icon="check" class="check"></i></button>
@@ -62,6 +64,13 @@
       <section aria-label="Library" class="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-sm">
         <div id="pull" aria-hidden="true" class="pointer-events-none absolute left-1/2 top-2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-line bg-raised px-3.5 py-1.5 text-[11px] font-semibold text-muted opacity-0 shadow-lg"><i data-icon="refresh-cw" class="w-3.5 h-3.5"></i><span></span></div>
         <div id="library-notice" hidden role="status" class="flex shrink-0 items-center justify-between gap-3 border-b border-line bg-bad/10 px-4 py-2 text-xs text-bad"><span></span><button type="button" class="font-bold underline">Try again</button></div>
+        <div id="group-bar" hidden class="flex shrink-0 items-center gap-1 border-b border-line px-1 py-1 sm:px-2">
+          <button id="group-back" type="button" class="btn-icon" title="Back" aria-label="Back"><i data-icon="arrow-left" class="w-5 h-5"></i></button>
+          <div class="min-w-0 flex-1"><h2 id="group-name" class="truncate text-sm font-bold text-heading"></h2><p id="group-count" class="truncate text-[11px] text-faint"></p></div>
+          <button id="group-shuffle" type="button" class="btn-icon" title="Shuffle" aria-label="Shuffle"><i data-icon="shuffle" class="w-4 h-4"></i></button>
+          <button id="group-play" type="button" class="btn btn-primary"><i data-icon="play" class="w-4 h-4"></i>Play</button>
+        </div>
+        <div id="home" hidden class="home"></div>
         <div id="library-list" class="min-h-0 flex-1 overflow-y-auto overscroll-contain" tabindex="-1"></div>
         <div id="library-empty" hidden class="absolute inset-0 flex flex-col items-center justify-center gap-2 p-8 text-center"></div>
       </section>
@@ -120,7 +129,7 @@
       </div>
     </div>
     <div id="player-controls">
-      <div class="player-names min-w-0 text-center"><h2 id="player-title"></h2><p id="player-artist" class="truncate text-sm text-muted"></p></div>
+      <div class="player-names min-w-0 text-center"><h2 id="player-title"></h2><button id="player-artist" type="button" class="mx-auto block max-w-full truncate text-sm text-muted hover:underline" title="Go to artist"></button></div>
       <div class="flex items-center justify-between">
         <button id="player-like" type="button" class="btn-icon like" title="Like" aria-label="Like" aria-pressed="false"><i data-icon="heart" class="w-5 h-5"></i></button>
         <button id="lyrics-btn" type="button" aria-pressed="false" class="btn rounded-full"><i data-icon="mic-vocal" class="w-3.5 h-3.5"></i><span>Lyrics</span></button>
@@ -251,6 +260,8 @@
         <div class="grid gap-3 sm:grid-cols-2">
           <label class="card flex cursor-pointer items-start gap-2.5 p-3"><input id="set-normalize" type="checkbox" class="mt-0.5 h-4 w-4 accent-accent"><span class="flex flex-col"><span class="label">Even volume</span><span class="hint">Turns loud songs down so they match the others.</span></span></label>
           <div class="card flex items-center justify-between gap-3 p-3"><label for="set-crossfade" class="label">Crossfade</label><select id="set-crossfade" class="input w-auto"><option value="0">Off</option><option value="2">2 seconds</option><option value="3">3 seconds</option><option value="5">5 seconds</option></select></div>
+          <label class="card flex cursor-pointer items-start gap-2.5 p-3"><input id="set-endless" type="checkbox" class="mt-0.5 h-4 w-4 accent-accent"><span class="flex flex-col"><span class="label">Never stop playing</span><span class="hint">When a list ends, goes on with songs from your library that fit.</span></span></label>
+          <div class="card flex items-center justify-between gap-3 p-3"><label for="set-start" class="label">Open Trove with</label><select id="set-start" class="input w-auto"><option value="home">Home</option><option value="songs">Songs</option></select></div>
         </div></section>
       <section class="flex flex-col gap-3 border-t border-line pt-5"><h3 class="section-title">Storage on this device</h3>
         <label class="card flex cursor-pointer items-start gap-2.5 p-3"><input id="set-autosave" type="checkbox" class="mt-0.5 h-4 w-4 accent-accent"><span class="flex flex-col"><span class="label">Keep songs you listen to</span><span class="hint">Saves them on any network, mobile data too, so they start at once and work offline. The oldest make room for new ones.</span></span></label>
@@ -261,6 +272,56 @@
       <section id="stats-section" hidden class="flex flex-col gap-3 border-t border-line pt-5"><h3 class="section-title">Your listening</h3><div id="stats-body" class="text-xs text-muted"></div></section>
       <section class="flex items-center justify-between gap-3 border-t border-line pt-5"><p class="hint">Trove <span id="settings-version" class="font-mono"></span></p><button id="update-btn" type="button" class="btn">Check for updates</button></section>
     </div>
+  </dialog>
+
+  <dialog id="edit-sheet" class="sheet !max-w-md" aria-labelledby="edit-title-heading">
+    <header class="sheet-head">
+      <span class="sheet-icon"><i data-icon="pencil" class="w-5 h-5"></i></span>
+      <div class="min-w-0 flex-1"><h2 id="edit-title-heading" class="sheet-title">Edit details</h2></div>
+      <button type="button" data-close class="btn-icon -mr-2" title="Close" aria-label="Close"><i data-icon="x" class="w-5 h-5"></i></button>
+    </header>
+    <form id="edit-form" class="sheet-body flex flex-col gap-3">
+      <div class="flex items-center gap-3">
+        <span class="card-cover !h-20 !w-20 shrink-0 rounded-xl"><i data-icon="music" class="w-7 h-7"></i><img id="edit-cover" alt="Cover" hidden></span>
+        <div class="flex flex-wrap gap-2"><button id="edit-cover-btn" type="button" class="btn"><i data-icon="image" class="w-4 h-4"></i>Choose a cover</button><button id="edit-cover-original" type="button" hidden class="btn">Original cover</button><input id="edit-file" type="file" accept="image/*" hidden></div>
+      </div>
+      <div class="flex flex-col gap-1.5"><label for="edit-title" class="label">Title</label><input id="edit-title" class="input" maxlength="300" required autocomplete="off"></div>
+      <div class="flex flex-col gap-1.5"><label for="edit-artist" class="label">Artist</label><input id="edit-artist" class="input" maxlength="300" autocomplete="off"></div>
+      <div class="flex flex-col gap-1.5"><label for="edit-album" class="label">Album</label><input id="edit-album" class="input" maxlength="300" autocomplete="off"></div>
+      <p id="edit-error" role="alert" hidden class="notice"></p>
+      <div class="flex justify-end gap-2"><button id="edit-reset" type="button" hidden class="btn">Original details</button><button id="edit-save" class="btn btn-primary">Save</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="trash-sheet" class="sheet sheet-tall" aria-labelledby="trash-title">
+    <header class="sheet-head">
+      <span class="sheet-icon"><i data-icon="trash-2" class="w-5 h-5"></i></span>
+      <div class="min-w-0 flex-1"><h2 id="trash-title" class="sheet-title">Trash</h2><p id="trash-subtitle" class="truncate text-[11px] text-faint"></p></div>
+      <button id="trash-empty" type="button" class="btn btn-danger shrink-0">Empty trash</button><button type="button" data-close class="btn-icon -mr-2" title="Close" aria-label="Close"><i data-icon="x" class="w-5 h-5"></i></button>
+    </header>
+    <div id="trash-body" class="sheet-body"></div>
+  </dialog>
+
+  <dialog id="smart-sheet" class="sheet !max-w-md" aria-labelledby="smart-title">
+    <header class="sheet-head">
+      <span class="sheet-icon"><i data-icon="wand-sparkles" class="w-5 h-5"></i></span>
+      <div class="min-w-0 flex-1"><h2 id="smart-title" class="sheet-title">New smart playlist</h2></div>
+      <button type="button" data-close class="btn-icon -mr-2" title="Close" aria-label="Close"><i data-icon="x" class="w-5 h-5"></i></button>
+    </header>
+    <form id="smart-form" class="sheet-body flex flex-col gap-3">
+      <div id="smart-ideas" class="no-scrollbar -mx-4 flex shrink-0 gap-2 overflow-x-auto px-4 sm:-mx-6 sm:px-6"></div>
+      <div class="flex flex-col gap-1.5"><label for="smart-name" class="label">Name</label><input id="smart-name" name="name" class="input" maxlength="200" required autocomplete="off"></div>
+      <label class="card flex cursor-pointer items-center gap-2.5 p-3"><input name="liked" type="checkbox" class="h-4 w-4 accent-accent"><span class="label">Only liked songs</span></label>
+      <div class="grid grid-cols-2 gap-3">
+        <div class="flex flex-col gap-1.5"><label for="smart-played" class="label">Played</label><select id="smart-played" name="played" class="input"><option value="">Any</option><option value="never">Never</option><option value="recent:7">In the last week</option><option value="recent:30">In the last month</option><option value="notRecent:30">Not for a month</option><option value="notRecent:90">Not for 3 months</option><option value="often">3 times or more</option></select></div>
+        <div class="flex flex-col gap-1.5"><label for="smart-added" class="label">Added</label><select id="smart-added" name="added" class="input"><option value="">Any time</option><option value="7">In the last week</option><option value="30">In the last month</option><option value="90">In the last 3 months</option><option value="365">In the last year</option></select></div>
+        <div class="flex flex-col gap-1.5"><label for="smart-order" class="label">Order</label><select id="smart-order" name="order" class="input"><option value="newest">Newest first</option><option value="plays">Most played first</option><option value="oldest">Longest not played</option><option value="random">Random, new every day</option></select></div>
+        <div class="flex flex-col gap-1.5"><label for="smart-limit" class="label">At most</label><select id="smart-limit" name="limit" class="input"><option value="25">25 songs</option><option value="50">50 songs</option><option value="100">100 songs</option><option value="500">500 songs</option></select></div>
+      </div>
+      <div class="flex flex-col gap-1.5"><label for="smart-artist" class="label">Artist contains</label><input id="smart-artist" name="artist" class="input" maxlength="200" autocomplete="off" placeholder="Any artist"></div>
+      <p id="smart-count" class="hint" role="status"></p>
+      <button class="btn btn-primary">Save</button>
+    </form>
   </dialog>
 
   <dialog id="confirm-sheet" class="sheet !max-w-md" aria-labelledby="confirm-title">

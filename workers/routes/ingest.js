@@ -13,6 +13,7 @@
  */
 import { HttpError, bearerToken, jsonResponse, readJson, sha256Hex, str, timingSafeStringEqual } from "../common.js";
 import { bucketOf } from "./files.js";
+import { purgedSongs } from "./library.js";
 import { addItems, createPlaylist } from "./playlists.js";
 import { extractYouTubeId, parseTargetsList } from "../youtube.js";
 
@@ -298,7 +299,7 @@ export async function handleRunnerToken(request, env) {
   `).bind(Date.now(), run.id).first();
   if (!claimed) throw new HttpError(403, "This run already received its token.");
   if (!env.HF_TOKEN) throw new HttpError(503, "The HF_TOKEN secret is not set on the Worker.");
-  return jsonResponse({ success: true, hf_token: env.HF_TOKEN });
+  return jsonResponse({ success: true, hf_token: env.HF_TOKEN, purged: await purgedSongs(env.DB) });
 }
 
 export async function handleIngestUpdate(request, env) {

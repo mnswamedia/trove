@@ -1,13 +1,15 @@
 import { emitter } from "../lib/emitter.js";
+import { api, hasWorker } from "./api.js";
 import * as db from "./db.js";
 import { fetchFile, listFiles } from "./files.js";
 import { settings } from "./settings.js";
-import { buildLibrary, metadataPath, videoIdOf } from "./tracks.js";
+import { applyEdits, buildLibrary, metadataPath, videoIdOf } from "./tracks.js";
 
 export const library = {
   tracks: [],
   byPath: new Map(),
   byVideoId: new Map(),
+  trash: [],
   status: "empty", // empty | loading | ready
   error: null
 };
@@ -15,17 +17,58 @@ export const libraryChanged = emitter();
 
 let refreshing = null;
 
-function show(tracks) {
+let files = []; // the songs as they are on Hugging Face
+let edits = []; // what was changed in the app, see workers/routes/library.js
+
+function show(newFiles, newEdits = edits) {
+  files = newFiles;
+  edits = newEdits;
+  const { tracks, trash } = applyEdits(files, edits);
+  library.trash = trash;
   library.tracks = tracks;
   library.byPath = new Map(tracks.map((track) => [track.path, track]));
   library.byVideoId = new Map(tracks.filter((track) => track.youtubeId).map((track) => [track.youtubeId, track]));
+}
+
+const save = () => db.put("kv", { source: settings.workerUrl, tracks: files, edits }, "library").catch(() => {});
+
+/** Every change is confirmed by the Worker first, and its answer holds all changes. */
+async function change(path, options) {
+  if (!hasWorker()) throw new Error("Add your API key in Settings first.");
+  const answer = await api(path, options);
+  show(files, answer.edits);
+  save();
+  libraryChanged.emit();
+}
+
+export const editTrack = (track, { title, artist, album }) => change("/library/edit", { method: "PUT", body: { path: track.path, title, artist, album } });
+export const setOwnCover = (track, image) => change("/library/cover", { method: "PUT", body: { path: track.path, image }, timeout: 45000 });
+export const moveToTrash = (tracks) => change("/library/trash", { body: { paths: tracks.map((track) => track.path) } });
+export const restoreFromTrash = (tracks) => change("/library/restore", { body: { paths: tracks.map((track) => track.path) } });
+
+/** Deletes songs in the trash from Hugging Face. A cover that another song also uses stays. */
+export async function deleteForever(tracks) {
+  const going = new Set(tracks.map((track) => track.path));
+  const staying = files.filter((track) => !going.has(track.path));
+  const used = new Set(staying.flatMap((track) => [track.cover, metadataPath(track)]));
+  const list = tracks.map((track) => ({
+    path: track.path, extras: [track.original?.cover, metadataPath(track)].filter((path) => path && !used.has(path))
+  }));
+  for (let start = 0; start < list.length; start += 100) {
+    const songs = list.slice(start, start + 100);
+    await change("/library/purge", { body: { songs }, timeout: 60000 });
+    const gone = new Set(songs.map((song) => song.path));
+    show(files.filter((track) => !gone.has(track.path)));
+    save();
+    libraryChanged.emit();
+  }
 }
 
 /** Shows the copy from the last visit straight away. */
 export async function loadSavedLibrary() {
   const saved = await db.get("kv", "library").catch(() => null);
   if (saved?.source !== settings.workerUrl || !saved.tracks?.length) return;
-  show(saved.tracks);
+  show(saved.tracks, saved.edits || []);
   library.status = "ready";
   libraryChanged.emit();
 }
@@ -47,11 +90,10 @@ export function refreshLibrary() {
     library.error = null;
     libraryChanged.emit();
     try {
-      const [files, manifest] = await Promise.all([listFiles(), readManifest()]);
+      const [list, manifest, changes] = await Promise.all([listFiles(), readManifest(), api("/library/edits")]);
       if (source !== settings.workerUrl) return;
-      const tracks = buildLibrary(files, manifest);
-      show(tracks);
-      db.put("kv", { source, tracks }, "library").catch(() => {});
+      show(buildLibrary(list, manifest), changes.edits);
+      save();
     } catch (err) {
       library.error = err;
     } finally {
@@ -78,7 +120,7 @@ export async function findVideoId(track, signal) {
 }
 
 export function forgetLibrary() {
-  show([]);
+  show([], []);
   library.status = "empty";
   libraryChanged.emit();
   return db.remove("kv", "library");
@@ -91,7 +133,7 @@ export function trackFor(item) {
   const name = item.path.slice(item.path.lastIndexOf("/") + 1);
   return {
     path: item.path, name, ext: name.split(".").pop().toLowerCase(), kind: /\.(mp4|mkv|webm|mov|m4v)$/i.test(name) ? "video" : "music",
-    title: item.title || name, artist: item.artist || "", album: "", duration: Number(item.duration) || 0,
+    title: item.title || name, artist: item.artist || "", album: "", genre: "", duration: Number(item.duration) || 0,
     size: 0, addedAt: 0, youtubeId: "", cover: "", lufs: null, folder: "",
     missing: library.status === "ready"
   };

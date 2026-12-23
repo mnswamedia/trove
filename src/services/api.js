@@ -10,7 +10,7 @@ export class ApiError extends Error {
 export const hasWorker = () => Boolean(settings.workerUrl && settings.workerKey);
 
 /** One request to the Trove Worker. Throws an ApiError with a message that can be shown to the user. */
-export async function api(path, { method, params, body, timeout = 20000, signal, withResponse = false, url = settings.workerUrl, key = settings.workerKey } = {}) {
+export async function api(path, { method, params, body, timeout = 20000, signal, keepalive = false, withResponse = false, url = settings.workerUrl, key = settings.workerKey } = {}) {
   if (!url || !key) throw new ApiError("Add the Worker address and your API key in Settings first.");
   const query = params ? `?${new URLSearchParams(params)}` : "";
   const signals = [AbortSignal.timeout(timeout), signal].filter(Boolean);
@@ -20,6 +20,7 @@ export async function api(path, { method, params, body, timeout = 20000, signal,
       method: method || (body ? "POST" : "GET"),
       headers: { Authorization: `Bearer ${key}`, ...(body && { "Content-Type": "application/json" }) },
       body: body && JSON.stringify(body),
+      keepalive, // lets a last message leave while the page closes
       signal: AbortSignal.any(signals)
     });
   } catch (err) {

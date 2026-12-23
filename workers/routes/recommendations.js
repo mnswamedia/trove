@@ -722,13 +722,15 @@ async function fetchRelated(target, videoId, excludeShorts) {
   };
 }
 
-async function searchVideo(query) {
-  const data = await innertube("search", { context: CONTEXT, query, params: "EgIQAQ==" }); // videos only
-  for (const [node] of walk(data.contents)) {
-    const id = node.videoRenderer?.videoId || (node.lockupViewModel?.contentType === "LOCKUP_CONTENT_TYPE_VIDEO" && node.lockupViewModel.contentId);
-    if (VIDEO_ID_RE.test(id || "")) return id;
-  }
-  return "";
+/** One page of search results: videos only, without Shorts. */
+async function searchVideos({ query, continuation }) {
+  const data = await innertube("search", { context: CONTEXT, ...(continuation ? { continuation } : { query, params: "EgIQAQ==" }) });
+  const results = data.contents || data.onResponseReceivedCommands || {};
+  let more = null;
+  for (const [node] of walk(results)) more ||= node.continuationItemRenderer?.continuationEndpoint?.continuationCommand?.token;
+  const videos = parseRecommendations(results).videos.filter((video) => !video.is_short)
+    .map((video) => ({ ...video, thumbnail: `https://i.ytimg.com/vi/${video.id}/mqdefault.jpg` })); // not the moving preview
+  return { success: true, videos, playlists: [], continuation_token: more || null };
 }
 
 /** Uses the song's own video. Without one, or if YouTube has removed it, the best match for the title. */
@@ -737,7 +739,7 @@ async function relatedTo(videoId, query, excludeShorts) {
     const result = await fetchRelated({ videoId }, videoId, excludeShorts);
     if (result.videos.length || !query) return result;
   }
-  const found = await searchVideo(query);
+  const found = (await searchVideos({ query })).videos[0]?.id;
   if (found && found !== videoId) return fetchRelated({ videoId: found }, found, excludeShorts);
   return { success: true, videoId: videoId || "", videos: [], playlists: [], tags: [], continuation_token: null };
 }
@@ -762,8 +764,20 @@ function extractVideoId(raw) {
  * GET /recommendations?videoId=&title=&artist=   Related songs and playlists. The title is enough.
  * GET /recommendations?continuation= The next page of those
  * GET /recommendations?playlistId=   Songs in a YouTube playlist
+ * GET /recommendations/search?q=     YouTube search, with &continuation= for the next page
  */
 export async function handleRecommendations(request, env, url, ctx) {
+  if (request.method === "GET" && url.pathname === "/recommendations/search") {
+    const query = str(url.searchParams.get("q"), 200);
+    const continuation = str(url.searchParams.get("continuation"), 8000);
+    if (!query && !continuation) throw new HttpError(400, "Send 'q'.");
+    try {
+      return jsonResponse(await searchVideos({ query, continuation }), 200, 900);
+    } catch (err) {
+      console.warn("YouTube search failed:", err);
+      throw new HttpError(502, "YouTube did not answer. Try again.");
+    }
+  }
   if (request.method !== "GET" || url.pathname !== "/recommendations") {
     throw new HttpError(404, "Unknown recommendations route.");
   }

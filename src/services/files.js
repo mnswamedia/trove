@@ -1,4 +1,5 @@
 import { api, ApiError, hasWorker } from "./api.js";
+import { OWN_COVER } from "./tracks.js";
 
 /**
  * Files in the library. The Worker hands out links that work for about an hour, and the files come
@@ -13,7 +14,10 @@ const getLink = async (path, signal) => (await api("/files/link", { params: { pa
 export const streamUrl = async (path) => (controlled() ? local(encodeURIComponent(path)) : getLink(path));
 
 /** Covers have their own folder, so the service worker can recognise and keep them. */
-export const coverStreamUrl = async (path) => (controlled() ? local(`covers/${encodeURIComponent(path)}`) : getLink(path));
+export async function coverStreamUrl(path) {
+  if (controlled()) return local(`covers/${encodeURIComponent(path)}`);
+  return path.startsWith(OWN_COVER) ? "" : getLink(path); // own covers need the key, which only the service worker can add
+}
 
 export async function fetchFile(path, signal) {
   const url = await getLink(path, signal);

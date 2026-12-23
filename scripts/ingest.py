@@ -320,7 +320,9 @@ def write_report(bucket, ingest, started) -> str:
 
 def main() -> int:
     deadline = time.monotonic() + MAX_MINUTES * 60
-    token = os.environ.get("HF_TOKEN", "").strip() or fetch_hf_token()
+    token, purged = os.environ.get("HF_TOKEN", "").strip(), []
+    if not token:
+        token, purged = fetch_hf_token()
     bucket_id = os.environ.get("BUCKET_ID", "").strip()
     media_format = os.environ.get("MEDIA_FORMAT", "m4a").strip().lower()
     if not token or not bucket_id:
@@ -357,6 +359,7 @@ def main() -> int:
         phase_detail="Reading the library",
     )
     library.load()
+    library.forget(purged)
 
     workdir = tempfile.mkdtemp(prefix="trove_ingest_")
     warp = WarpTunnel()

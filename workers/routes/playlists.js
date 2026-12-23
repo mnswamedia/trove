@@ -36,6 +36,14 @@ export function createPlaylist(db, id, name, now) {
   return db.prepare("INSERT OR IGNORE INTO playlists (id, name, updated_at) VALUES (?, ?, ?)").bind(id, name, now);
 }
 
+/** The rules of a smart playlist. Only the app reads them (src/services/mixes.js). */
+function cleanRules(rules) {
+  if (!rules || typeof rules !== "object") return null;
+  const text = JSON.stringify(rules);
+  if (text.length > 2000) throw new HttpError(400, "These rules are too long.");
+  return text;
+}
+
 function statementsFor(db, op, now) {
   const id = str(op.playlistId, 100);
   if (!id) throw new HttpError(400, "Each change needs a 'playlistId'.");
@@ -46,9 +54,9 @@ function statementsFor(db, op, now) {
   switch (op.type) {
     case "save":
       return [db.prepare(`
-        INSERT INTO playlists (id, name, updated_at) VALUES (?1, ?2, ?3)
-        ON CONFLICT(id) DO UPDATE SET name = ?2, updated_at = ?3 WHERE deleted_at IS NULL
-      `).bind(id, str(op.name, 200) || "Untitled", now)];
+        INSERT INTO playlists (id, name, updated_at, rules_json) VALUES (?1, ?2, ?3, ?4)
+        ON CONFLICT(id) DO UPDATE SET name = ?2, updated_at = ?3, rules_json = COALESCE(?4, rules_json) WHERE deleted_at IS NULL
+      `).bind(id, str(op.name, 200) || "Untitled", now, cleanRules(op.rules))];
     case "delete":
       return [db.prepare("UPDATE playlists SET deleted_at = ? WHERE id = ?").bind(now, id), clear];
     case "add":
@@ -93,10 +101,12 @@ async function applyOps(db, ops) {
 
 async function snapshot(db) {
   const [playlists, items] = await db.batch([
-    db.prepare("SELECT id, name, updated_at FROM playlists WHERE deleted_at IS NULL ORDER BY updated_at DESC"),
+    db.prepare("SELECT id, name, updated_at, rules_json FROM playlists WHERE deleted_at IS NULL ORDER BY updated_at DESC"),
     db.prepare("SELECT playlist_id, path, data_json FROM playlist_items ORDER BY playlist_id, position")
   ]);
-  const byId = new Map(playlists.results.map((p) => [p.id, { id: p.id, name: p.name, updatedAt: p.updated_at, items: [] }]));
+  const byId = new Map(playlists.results.map((p) => [p.id, {
+    id: p.id, name: p.name, updatedAt: p.updated_at, items: [], ...(p.rules_json && { rules: JSON.parse(p.rules_json) })
+  }]));
   for (const row of items.results) {
     byId.get(row.playlist_id)?.items.push({ ...JSON.parse(row.data_json), path: row.path });
   }

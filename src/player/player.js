@@ -4,9 +4,11 @@ import { toast } from "../lib/toast.js";
 import { fetchFile, streamUrl } from "../services/files.js";
 import { library, trackFor } from "../services/library.js";
 import { recordListen } from "../services/listens.js";
+import { pickSimilar } from "../services/mixes.js";
 import { autoSave, savedUrl } from "../services/offline.js";
-import { findPlaylist, itemsOf, QUEUE, queueNext, removeFromPlaylist } from "../services/playlists.js";
+import { findPlaylist, isLiked, itemsOf, QUEUE, queueNext, removeFromPlaylist } from "../services/playlists.js";
 import { saveSettings, settings } from "../services/settings.js";
+import { stats } from "../services/stats.js";
 import { Engine } from "./engine.js";
 import { PlayQueue } from "./play-queue.js";
 
@@ -44,7 +46,7 @@ let nextRequested = false;
 let saveAt = 30; // seconds of listening after which the song is kept on the device
 
 export const mediaElements = () => engine.elements;
-export const upcoming = () => queue.upcoming();
+export const upcoming = (limit) => queue.upcoming(limit);
 const update = (patch) => { Object.assign(state, patch); playerChanged.emit(); };
 
 /** Plays `track` and continues with the rest of `tracks` afterwards. */
@@ -53,6 +55,34 @@ export function playFrom(tracks, track) {
   failures = 0;
   queue.playFrom(tracks.map((item) => item.path), track.path);
   return start(track);
+}
+
+/** Plays the songs in a random order, starting with any of them. */
+export function shufflePlay(tracks) {
+  if (!tracks.length) return undefined;
+  if (!queue.shuffle) toggleShuffle();
+  return playFrom(tracks, tracks[Math.floor(Math.random() * tracks.length)]);
+}
+
+/** Goes on where another device stopped. `list` holds the paths that follow. */
+export function resume(track, list, at) {
+  engine.unlock();
+  failures = 0;
+  queue.playFrom([track.path, ...list], track.path);
+  if (queue.shuffle) { // the list comes in the order it was playing
+    queue.setShuffle(false);
+    update({ shuffle: false });
+  }
+  return start(track, { at });
+}
+
+/** When the list has ended, goes on with songs from the library that fit the last one. */
+function keepGoing() {
+  const { track } = state;
+  if (!settings.endless || queue.repeat !== "off" || track?.kind !== "music" || queue.peek()) return;
+  const exclude = new Set([...queue.recent(), ...queue.list.slice(-200)]);
+  queue.extend(pickSimilar(track, library.tracks, { stats, isLiked, exclude }).map((item) => item.path));
+  playerChanged.emit();
 }
 
 async function start(track, { at = 0, play = true, fade = 0 } = {}) {
@@ -119,6 +149,7 @@ export function togglePlay() {
 export const pause = () => engine.pause();
 
 export function next({ ended = false, fade = 0 } = {}) {
+  keepGoing();
   const path = queue.next({ ended });
   if (!path) {
     if (ended) update({ playing: false, loading: false });
@@ -216,6 +247,7 @@ function onTime() {
     autoSave(track).then((done) => { if (!done && id === loadId) saveAt = retryAt; });
   }
   if (!duration || state.sleep?.endOfTrack) return;
+  if (left < 45) keepGoing();
   const upcomingPath = queue.peek({ ended: true });
   if (left < 40 && heard > 30 && !nextRequested && upcomingPath) { // have the next song ready before this one ends
     nextRequested = true;

@@ -1,6 +1,9 @@
 import { debounce, emitter } from "../lib/emitter.js";
 import { api, hasWorker } from "./api.js";
 import * as db from "./db.js";
+import { library } from "./library.js";
+import { songsForRules } from "./mixes.js";
+import { stats } from "./stats.js";
 import { applyOps, enqueue, FAVORITES, QUEUE } from "./sync-core.js";
 
 export { FAVORITES, QUEUE };
@@ -30,9 +33,14 @@ function rebuild() {
   playlistsChanged.emit();
 }
 
-export const userPlaylists = () => current.filter((playlist) => !playlist.id.startsWith("_"));
+export const userPlaylists = () => current.filter((playlist) => !playlist.id.startsWith("_") && !playlist.rules);
+/** Playlists with rules. They have no songs of their own, see songsForRules. */
+export const smartPlaylists = () => current.filter((playlist) => playlist.rules);
 export const findPlaylist = (id) => current.find((playlist) => playlist.id === id);
-export const itemsOf = (id) => findPlaylist(id)?.items || [];
+export function itemsOf(id) {
+  const playlist = findPlaylist(id);
+  return playlist?.rules ? songsForRules(playlist.rules, library.tracks, { stats, isLiked }) : playlist?.items || [];
+}
 export const isLiked = (path) => likedPaths.has(path);
 
 const toItem = ({ path, title, artist, duration }) => ({ path, title, artist, duration });
@@ -56,6 +64,11 @@ export function createPlaylist(name, tracks = []) {
     { type: "save", playlistId: id, name: name.trim() || "Untitled" },
     ...(tracks.length ? [{ type: "add", playlistId: id, items: tracks.map(toItem) }] : [])
   );
+  return id;
+}
+
+export function saveSmartPlaylist(name, rules, id = `pl_${newId()}`) {
+  change({ type: "save", playlistId: id, name: name.trim() || "Untitled", rules });
   return id;
 }
 
@@ -151,6 +164,7 @@ export function exportPlaylists() {
   return JSON.stringify({
     version: 3, exportedAt: new Date().toISOString(),
     playlists: userPlaylists().map(({ id, name, items }) => ({ id, name, items })),
+    smart: smartPlaylists().map(({ id, name, rules }) => ({ id, name, rules })),
     favorites: itemsOf(FAVORITES)
   }, null, 2);
 }
@@ -165,6 +179,11 @@ export function importPlaylists(text) {
     const existing = findPlaylist(list.id) || userPlaylists().find((playlist) => playlist.name === list.name);
     if (existing) addToPlaylist(existing.id, songs(list.items || list.tracks));
     else createPlaylist(String(list.name), songs(list.items || list.tracks));
+    count += 1;
+  }
+  for (const { id, name, rules } of Array.isArray(data.smart) ? data.smart : []) {
+    if (!name || !rules) continue;
+    saveSmartPlaylist(String(name), rules, findPlaylist(id) ? id : undefined);
     count += 1;
   }
   const liked = songs(data.likedTracks?.length ? data.likedTracks : data.favorites);

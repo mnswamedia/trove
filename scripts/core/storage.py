@@ -85,6 +85,7 @@ class Library:
         self._original: bytes | None = None
         self._backed_up = False
         self._dirty = False
+        self._forgotten = 0
 
     def load(self) -> None:
         raw = self.bucket.read(MANIFEST)
@@ -101,6 +102,28 @@ class Library:
         self.ledger = [ln.strip() for ln in (ledger_raw or b"").decode("utf-8").splitlines() if ln.strip()]
         if raw is None and self.ledger:
             raise StorageError(f"{MANIFEST} is missing but {LEDGER} has songs. Run a backfill first.")
+
+    def forget(self, purged: list[dict]) -> None:
+        """Drop songs that were deleted in the app, so they can be downloaded again.
+
+        `at` is when a song was deleted. A newer entry with the same path is a new download and stays.
+        """
+        deleted = {song["path"]: song["at"] for song in purged}
+        gone = [
+            e for e in self.entries if (e.get("ingested_at") or 0) < deleted.get(e.get("path") or e.get("filename"), 0)
+        ]
+        if not gone:
+            return
+        self.entries = [e for e in self.entries if e not in gone]
+        left = {e.get("id") for e in self.entries}
+        for entry in gone:
+            kind = kind_of(entry.get("path") or entry.get("filename") or "")
+            lines = {f"youtube {entry.get('id')} {kind}"}
+            if entry.get("id") not in left:
+                lines.add(f"youtube {entry.get('id')}")
+            self.ledger = [line for line in self.ledger if line not in lines]
+        self._forgotten = len(gone)
+        self._dirty = True
 
     def find(self, video_id: str, kind: str) -> dict | None:
         for entry in self.entries:
@@ -142,7 +165,7 @@ class Library:
         """Back up the previous manifest once per run, then publish the new one."""
         if not self._dirty:
             return
-        before = len(json.loads(self._original)) if self._original else 0
+        before = len(json.loads(self._original)) - self._forgotten if self._original else 0
         if len(self.entries) < before and not allow_shrink:
             raise StorageError(f"Refusing to shrink the manifest from {before} to {len(self.entries)} songs.")
         if self._original and not self._backed_up:

@@ -126,9 +126,20 @@ async function cover(event, encodedPath) {
   const cache = await caches.open(COVERS);
   const cached = await cache.match(request.url, { ignoreVary: true });
   if (cached) return cached;
-  const response = await fromLibrary(request, encodedPath);
+  const own = decodeURIComponent(encodedPath).match(/^own\/\d+\/(.+)$/)?.[1]; // see OWN_COVER in services/tracks.js
+  const response = await (own ? ownCover(own, request.signal) : fromLibrary(request, encodedPath));
   if (response.ok) event.waitUntil(keepCover(cache, request.url, response.clone()).catch(() => {})); // the picture does not wait for this
   return response;
+}
+
+/** A cover that was chosen in the app. */
+async function ownCover(path, signal) {
+  try {
+    account ||= await readAccount();
+    return await fetch(`${account.url}/library/cover?path=${encodeURIComponent(path)}`, { headers: { Authorization: `Bearer ${account.key}` }, signal });
+  } catch (_) {
+    return Response.error();
+  }
 }
 
 let coversAdded = 0;
