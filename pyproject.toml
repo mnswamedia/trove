@@ -1,0 +1,10 @@
+[tool.ruff]
+line-length = 120
+extend-exclude = ["helpers"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "I"]
+per-file-ignores = { "scripts/ingest.py" = ["E402"], "tests/*" = ["E501"] }
+
+[tool.pytest.ini_options]
+testpaths = ["tests/ingest"]

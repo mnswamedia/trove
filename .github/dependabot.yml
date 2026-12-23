@@ -1,0 +1,16 @@
+version: 2
+updates:
+  # yt-dlp needs frequent updates to keep up with YouTube. Merging one rebuilds the ingest image.
+  - package-ecosystem: pip
+    directory: /
+    schedule: { interval: daily }
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: monthly }
+    groups: { all: { patterns: ['*'] } }
+  - package-ecosystem: docker
+    directory: /
+    schedule: { interval: monthly }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }

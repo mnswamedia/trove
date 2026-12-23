@@ -5,3 +5,9 @@ __pycache__/
 Thumbs.db
 
 .agents/
+node_modules/
+dist/
+test-results/
+playwright-report/
+.wrangler/
+.reports/

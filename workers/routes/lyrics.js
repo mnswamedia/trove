@@ -1,15 +1,20 @@
 /**
- * Route Handler: Music Lyrics Extractor (/lyrics/*)
+ * Lyrics.
+ *
+ * GET  /lyrics?title=&artist=&duration=&videoId=   LRCLIB and YouTube Music (engine "standard")
+ * POST /lyrics/ai  {path, title, artist, duration}  Gemini search with romanised text and meaning
+ * GET  /lyrics/cache?path=&engine=                  Saved lyrics and timing offset, shared across devices
+ * PUT  /lyrics/cache  {path, engine, data?, syncOffsetSec?}
  */
-
-import { jsonResponse, getAuthorizedEdgeCache, putAuthorizedEdgeCache } from "../common.js";
-import { ensureSchema } from "../db.js";
+import { HttpError, getAuthorizedEdgeCache, jsonResponse, putAuthorizedEdgeCache, readJson, str } from "../common.js";
 
 const YTM_BASE = "https://music.youtube.com/youtubei/v1";
 const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 const LRCLIB_BASE = "https://lrclib.net/api";
 const GEMINI_MODEL = "gemini-3.5-flash-lite";
 const GEMINI_API_URL = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
+const DAY = 24 * 60 * 60;
+const MAX_PAGE_BYTES = 512 * 1024;
 
 const GEMINI_LOOP_SYSTEM_PROMPT = `You are a music lyrics research & translation agent running inside a multi-turn tool loop (max 4 iterations).
 Your goal is to find REAL, ACCURATE, COMPLETE lyrics (and synced mm:ss.xx timestamps if available) for the requested song, then return them formatted with Original script, Romanized English, and Line-by-Line English Meaning.
@@ -114,20 +119,6 @@ function findLyricsBrowseId(obj) {
   return null;
 }
 
-function findTrackInfo(obj) {
-  if (!obj || typeof obj !== "object") return null;
-  if (obj.videoDetails && typeof obj.videoDetails === "object") {
-    const title = obj.videoDetails.title || null;
-    const author = obj.videoDetails.author || null;
-    if (title) return { title, author };
-  }
-  for (const value of Object.values(obj)) {
-    const res = findTrackInfo(value);
-    if (res) return res;
-  }
-  return null;
-}
-
 function extractLyrics(obj) {
   if (!obj || typeof obj !== "object") return null;
 
@@ -181,145 +172,90 @@ function cleanSongTitle(str) {
     .replace(/\.[a-zA-Z0-9]+$/, "")
     .replace(/\(.*?\)/g, "")
     .replace(/\[.*?\]/g, "")
-    .replace(/official\s+video|official\s+audio|lyrics|lyric\s+video|audio|video|visualizer/gi, "")
-    .replace(/ft\..*|feat\..*/gi, "")
-    .replace(/[^\w\s\u0600-\u06FF\u0900-\u097F\u4e00-\u9fa5-]/g, " ")
+    .replace(/\b(?:official|lyrics?|audio|video|visualizer)\b/gi, "")
+    .replace(/\b(?:ft|feat)\..*/gi, "")
+    .replace(/[^\u0900-\u097F\w\s\u0600-\u06FF\u4e00-\u9fa5-]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
 
-async function getLrclibLyrics(trackName, artistName, duration = null) {
-  if (!trackName && !artistName) return null;
+// --- Matching -----------------------------------------------------------------------------------
 
-  const headers = {
-    "User-Agent": "Trove-Media-Vault/1.0 (https://github.com/mnswa/trove)"
-  };
+const words = (text) => new Set(cleanSongTitle(text).toLowerCase().split(/[\s-]+/).filter(Boolean));
 
-  if (trackName && artistName) {
-    try {
-      const params = new URLSearchParams();
-      params.set("track_name", cleanSongTitle(trackName));
-      params.set("artist_name", cleanSongTitle(artistName));
-      if (duration && Number(duration) > 0) {
-        params.set("duration", Math.round(Number(duration)).toString());
-      }
-
-      const res = await fetch(`${LRCLIB_BASE}/get?${params.toString()}`, { headers });
-      if (res.ok) {
-        const data = await res.json();
-        if (data && (data.plainLyrics || data.syncedLyrics)) {
-          const plain = data.plainLyrics || cleanSyncedLyrics(data.syncedLyrics);
-          return {
-            lyrics: plain,
-            plainLyrics: plain,
-            syncedLyrics: data.syncedLyrics || null,
-            trackName: data.trackName || trackName,
-            artistName: data.artistName || artistName,
-            source: "LRCLIB"
-          };
-        }
-      }
-    } catch (_) {}
-  }
-
-  try {
-    const cleanT = cleanSongTitle(trackName || "");
-    const cleanA = cleanSongTitle(artistName || "");
-    const query = [cleanT, cleanA].filter(Boolean).join(" ");
-    if (!query) return null;
-
-    const res = await fetch(`${LRCLIB_BASE}/search?q=${encodeURIComponent(query)}`, { headers });
-    if (res.ok) {
-      const list = await res.json();
-      if (Array.isArray(list) && list.length > 0) {
-        const match = list.find(x => x.plainLyrics || x.syncedLyrics) || list[0];
-        if (match && (match.plainLyrics || match.syncedLyrics)) {
-          const plain = match.plainLyrics || cleanSyncedLyrics(match.syncedLyrics);
-          return {
-            lyrics: plain,
-            plainLyrics: plain,
-            syncedLyrics: match.syncedLyrics || null,
-            trackName: match.trackName || trackName,
-            artistName: match.artistName || artistName,
-            source: "LRCLIB"
-          };
-        }
-      }
-    }
-  } catch (_) {}
-
-  return null;
+/** Share of the smaller set of words found in the other one, from 0 to 1. */
+function overlap(a, b) {
+  const [small, large] = a.size < b.size ? [a, b] : [b, a];
+  if (!small.size) return 0;
+  return [...small].filter((word) => large.has(word)).length / small.size;
 }
 
-async function resolveLyrics({ videoId, title, artist, duration }) {
-  let ytDetails = null;
-
-  if (videoId && VIDEO_ID_RE.test(videoId)) {
-    try {
-      const nextData = await ytmRequest("next", { videoId });
-      ytDetails = findTrackInfo(nextData);
-      const lyricsBrowseId = findLyricsBrowseId(nextData);
-
-      if (lyricsBrowseId) {
-        const lyricsData = await ytmRequest("browse", { browseId: lyricsBrowseId });
-        const extracted = extractLyrics(lyricsData);
-
-        if (extracted && extracted.lyrics && extracted.lyrics.trim()) {
-          return {
-            success: true,
-            videoId,
-            lyricsBrowseId,
-            lyrics: extracted.lyrics,
-            plainLyrics: extracted.plainLyrics || extracted.lyrics,
-            syncedLyrics: null,
-            source: extracted.source || "YouTube Music",
-            trackName: ytDetails?.title || title || null,
-            artistName: ytDetails?.author || artist || null
-          };
-        }
-      }
-    } catch (err) {
-      console.warn("YouTube Music lyrics extraction warning:", err);
-    }
+/** Best LRCLIB result for a song, or null when none is convincingly the same song. */
+export function pickBestMatch(results, { title, artist, duration }) {
+  // File names often hold "Artist - Title", so the artist may be missing or part of the title.
+  const wanted = words(`${title} ${artist || ""}`);
+  let best = null;
+  for (const item of results) {
+    if (!item?.plainLyrics && !item?.syncedLyrics) continue;
+    const titleScore = overlap(words(item.trackName), wanted);
+    const artistScore = overlap(words(item.artistName), wanted);
+    const gap = duration > 0 && item.duration > 0 ? Math.abs(duration - item.duration) : null;
+    if (titleScore < 0.6 || (gap !== null && gap > 15)) continue;
+    // A generic title needs the artist or the length to confirm it.
+    if (artistScore < 0.5 && (gap === null || gap > 3)) continue;
+    const synced = item.syncedLyrics && (gap === null || gap <= 5) ? 0.5 : 0;
+    const score = titleScore + artistScore + synced + (gap === null ? 0 : 1 - gap / 15);
+    if (!best || score > best.score) best = { item, score };
   }
+  return best?.item || null;
+}
 
-  const queryTitle = title || ytDetails?.title || null;
-  const queryArtist = artist || ytDetails?.author || null;
+async function searchLrclib(query) {
+  const res = await fetch(`${LRCLIB_BASE}/search?q=${encodeURIComponent(query)}`, {
+    headers: { "User-Agent": "Trove" },
+    signal: AbortSignal.timeout(10_000)
+  });
+  if (!res.ok) throw new Error(`LRCLIB HTTP ${res.status}`);
+  const list = await res.json();
+  return Array.isArray(list) ? list : [];
+}
 
-  if (queryTitle || queryArtist) {
-    const lrclibResult = await getLrclibLyrics(queryTitle, queryArtist, duration);
-    if (lrclibResult && lrclibResult.lyrics) {
-      return {
-        success: true,
-        videoId: videoId || null,
-        lyrics: lrclibResult.lyrics,
-        plainLyrics: lrclibResult.plainLyrics,
-        syncedLyrics: lrclibResult.syncedLyrics,
-        source: lrclibResult.source,
-        trackName: lrclibResult.trackName || queryTitle,
-        artistName: lrclibResult.artistName || queryArtist
-      };
-    }
-  }
+async function fromLrclib(song) {
+  const title = cleanSongTitle(song.title);
+  const artist = cleanSongTitle(song.artist);
+  const queries = [...new Set([`${title} ${artist}`.trim(), title])].filter(Boolean);
+  const lists = await Promise.all(queries.map(searchLrclib));
+  const match = pickBestMatch(lists.flat(), song);
+  if (!match) return null;
+  const plain = match.plainLyrics || cleanSyncedLyrics(match.syncedLyrics);
+  return {
+    lyrics: plain, plainLyrics: plain, syncedLyrics: match.syncedLyrics || null,
+    trackName: match.trackName, artistName: match.artistName, source: "LRCLIB"
+  };
+}
 
+async function fromYouTube(videoId) {
+  if (!VIDEO_ID_RE.test(videoId)) return null;
+  const browseId = findLyricsBrowseId(await ytmRequest("next", { videoId }));
+  if (!browseId) return null;
+  const found = extractLyrics(await ytmRequest("browse", { browseId }));
+  return found ? { ...found, syncedLyrics: null } : null;
+}
+
+async function findLyrics(song) {
+  const [lrclib, youtube] = await Promise.allSettled([fromLrclib(song), fromYouTube(song.videoId)]);
+  const results = [lrclib.value, youtube.value].filter(Boolean);
+  const best = results.find((r) => r.syncedLyrics) || youtube.value || lrclib.value;
+  if (best) return { success: true, ...best };
   return {
     success: false,
-    videoId: videoId || null,
-    error: "Lyrics not available for this track."
+    error: "Lyrics not available for this track.",
+    // A failed lookup says nothing about the song, so only a real miss may be remembered.
+    certain: lrclib.status === "fulfilled" && youtube.status === "fulfilled"
   };
 }
 
-function extractVideoId(raw) {
-  if (!raw) return null;
-  const trimmed = String(raw).trim();
-  if (VIDEO_ID_RE.test(trimmed)) return trimmed;
-
-  const urlMatch = trimmed.match(/(?:v=|youtu\.be\/|embed\/|music\.youtube\.com\/watch\?v=)([^#&?]{11})/);
-  if (urlMatch && VIDEO_ID_RE.test(urlMatch[1])) {
-    return urlMatch[1];
-  }
-  return null;
-}
+// --- Gemini -------------------------------------------------------------------------------------
 
 function decodeHtmlEntities(str) {
   if (!str) return "";
@@ -368,32 +304,15 @@ function isSafeHttpUrl(rawUrl) {
 }
 
 async function searchLrclibForAgent(query) {
-  const cleanQ = String(query || "").trim();
-  if (!cleanQ) return [];
+  if (!query) return [];
   try {
-    const res = await fetch(`${LRCLIB_BASE}/search?q=${encodeURIComponent(cleanQ)}`, {
-      headers: { "User-Agent": "Trove-Media-Vault/1.0 (https://github.com/mnswa/trove)" }
-    });
-    if (!res.ok) return [{ error: `LRCLIB HTTP ${res.status}` }];
-    const data = await res.json();
-    if (!Array.isArray(data)) return [];
-    const out = [];
-    for (const item of data) {
-      if (!item || (!item.syncedLyrics && !item.plainLyrics)) continue;
-      out.push({
-        id: item.id,
-        trackName: item.trackName,
-        artistName: item.artistName,
-        albumName: item.albumName,
-        duration: item.duration,
-        syncedLyrics: item.syncedLyrics ? String(item.syncedLyrics).slice(0, 4500) : null,
-        plainLyrics: !item.syncedLyrics && item.plainLyrics ? String(item.plainLyrics).slice(0, 4500) : null
-      });
-      if (out.length >= 2) break;
-    }
-    return out;
+    const list = await searchLrclib(query);
+    return list.filter((item) => item?.syncedLyrics || item?.plainLyrics).slice(0, 2).map((item) => ({
+      trackName: item.trackName, artistName: item.artistName, albumName: item.albumName, duration: item.duration,
+      lyrics: String(item.syncedLyrics || item.plainLyrics).slice(0, 4500)
+    }));
   } catch (err) {
-    return [{ error: err instanceof Error ? err.message : String(err) }];
+    return [{ error: err.message }];
   }
 }
 
@@ -436,25 +355,43 @@ async function searchDuckDuckGoLite(query) {
   }
 }
 
+/** Fetch a page the model asked for. Every redirect is checked, and only the start of the page is read. */
 async function fetchCleanPageText(targetUrl) {
-  if (!isSafeHttpUrl(targetUrl)) {
-    return { url: targetUrl, error: "Blocked or invalid URL." };
-  }
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 10_000);
   try {
-    const res = await fetch(targetUrl, {
-      headers: { "User-Agent": USER_AGENT, "Accept": "text/html,text/plain" },
-      signal: controller.signal
-    });
-    clearTimeout(timeout);
-    if (!res.ok) return { url: targetUrl, error: `HTTP ${res.status}` };
-    const raw = await res.text();
-    return { url: targetUrl, text: stripHtml(raw).slice(0, 6500) };
+    let url = targetUrl;
+    for (let hop = 0; hop < 4; hop++) {
+      if (!isSafeHttpUrl(url)) throw new Error("Blocked or invalid URL.");
+      const res = await fetch(url, {
+        headers: { "User-Agent": USER_AGENT, "Accept": "text/html,text/plain" },
+        redirect: "manual",
+        signal: AbortSignal.timeout(10_000)
+      });
+      const location = res.headers.get("location");
+      if (res.status >= 300 && res.status < 400 && location) {
+        url = new URL(location, url).href;
+        continue;
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return { url, text: stripHtml(await readStart(res, MAX_PAGE_BYTES)).slice(0, 6500) };
+    }
+    throw new Error("Too many redirects.");
   } catch (err) {
-    clearTimeout(timeout);
-    return { url: targetUrl, error: err instanceof Error ? err.message : String(err) };
+    return { url: targetUrl, error: err.message };
   }
+}
+
+async function readStart(res, limit) {
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  for (let size = 0; size < limit;) {
+    const { done, value } = await reader.read();
+    if (done) return text;
+    size += value.length;
+    text += decoder.decode(value, { stream: true });
+  }
+  await reader.cancel();
+  return text;
 }
 
 function parseTimeTagToSec(rawTime) {
@@ -462,7 +399,7 @@ function parseTimeTagToSec(rawTime) {
   if (typeof rawTime === "number" && Number.isFinite(rawTime) && rawTime >= 0) {
     return rawTime;
   }
-  const cleaned = String(rawTime).replace(/[\[\]\s]/g, "").trim();
+  const cleaned = String(rawTime).replace(/[[\]\s]/g, "").trim();
   const m = cleaned.match(/^(?:(\d+):)?(\d{1,2}):(\d{1,2}(?:\.\d+)?)$/);
   if (m) {
     const hrs = m[1] ? parseInt(m[1], 10) : 0;
@@ -565,7 +502,7 @@ async function callGeminiStep(geminiKey, contents, retries = 2) {
   throw new Error("Gemini API exhausted retries");
 }
 
-async function runGeminiLyricsLoop({ title, artist, duration, geminiKey, videoId }) {
+async function runGeminiLyricsLoop({ title, artist, duration, geminiKey }) {
   const maxIters = 4;
   const promptParts = [`Find complete accurate lyrics + timestamps (if any) and produce Original, Romanized, and English Meaning for: "${title || ""}"`];
   if (artist) promptParts[0] += ` by "${artist}"`;
@@ -591,8 +528,8 @@ async function runGeminiLyricsLoop({ title, artist, duration, geminiKey, videoId
     try {
       const cleaned = rawText.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
       cmd = JSON.parse(cleaned);
-    } catch (_) {
-      throw new Error("Gemini returned invalid JSON.");
+    } catch (cause) {
+      throw new Error("Gemini returned invalid JSON.", { cause });
     }
 
     const action = cmd.action;
@@ -602,7 +539,6 @@ async function runGeminiLyricsLoop({ title, artist, duration, geminiKey, videoId
         return {
           success: false,
           engine: "gemini",
-          videoId: videoId || null,
           error: "Gemini AI could not locate verified lyrics for this track.",
           totalTokens
         };
@@ -610,7 +546,6 @@ async function runGeminiLyricsLoop({ title, artist, duration, geminiKey, videoId
       return {
         success: true,
         engine: "gemini",
-        videoId: videoId || null,
         lang: cmd.lang || null,
         synced: norm.hasSynced,
         source: cmd.source || "Auto",
@@ -632,7 +567,7 @@ async function runGeminiLyricsLoop({ title, artist, duration, geminiKey, videoId
       continue;
     }
 
-    let toolResults = {};
+    let toolResults;
     if (action === "search" && Array.isArray(cmd.queries)) {
       const searchTasks = cmd.queries.slice(0, 3).map(async (qObj) => {
         const eng = qObj?.engine === "web" ? "web" : "lrclib";
@@ -659,16 +594,14 @@ async function runGeminiLyricsLoop({ title, artist, duration, geminiKey, videoId
   return {
     success: false,
     engine: "gemini",
-    videoId: videoId || null,
     error: "Gemini search loop exceeded maximum iterations.",
     totalTokens
   };
 }
 
-function normalizeCacheEngine(rawEngine) {
-  const e = String(rawEngine || "standard").toLowerCase();
-  return (e === "gemini" || e === "ai" || e === "auto") ? "gemini" : "standard";
-}
+// --- Saved lyrics -------------------------------------------------------------------------------
+
+const engineOf = (value) => (value === "gemini" ? "gemini" : "standard");
 
 function normalizeOffsetSec(val) {
   const n = Number(val);
@@ -676,291 +609,83 @@ function normalizeOffsetSec(val) {
   return Math.max(-120, Math.min(120, Math.round(n * 10) / 10));
 }
 
-async function handleLyricsCache(request, env, url) {
-  if (!env || !env.DB) {
-    return jsonResponse({ success: false, d1Configured: false, error: "D1 database binding 'DB' is missing." }, 503, "no-store");
-  }
-
-  try {
-    await ensureSchema(env.DB);
-  } catch (err) {
-    return jsonResponse({ success: false, error: "Database schema error: " + err.message }, 500, "no-store");
-  }
-
-  if (request.method === "GET") {
-    const trackPath = (url.searchParams.get("path") || "").trim();
-    const engine = normalizeCacheEngine(url.searchParams.get("engine"));
-    if (!trackPath) {
-      return jsonResponse({ success: false, error: "Missing 'path' query parameter." }, 400, "no-store");
-    }
-
-    const cacheKey = `${trackPath}::${engine}`;
-    const row = await env.DB.prepare(
-      "SELECT data_json, sync_offset_sec, updated_at FROM lyrics_cache WHERE cache_key = ?"
-    ).bind(cacheKey).first();
-
-    if (!row) {
-      return jsonResponse({ success: false, notFound: true }, 404, "no-store");
-    }
-
-    try {
-      const data = JSON.parse(row.data_json || "{}");
-      const syncOffsetSec = normalizeOffsetSec(
-        typeof data.syncOffsetSec === "number" ? data.syncOffsetSec : row.sync_offset_sec
-      );
-      data.syncOffsetSec = syncOffsetSec;
-      data.updatedAt = row.updated_at;
-      return jsonResponse({ success: true, data, syncOffsetSec, updatedAt: row.updated_at }, 200, "no-store");
-    } catch (_) {
-      return jsonResponse({ success: false, error: "Corrupted cached lyrics payload." }, 500, "no-store");
-    }
-  }
-
-  if (request.method === "PUT" || request.method === "POST") {
-    let body;
-    try {
-      body = await request.json();
-    } catch (_) {
-      return jsonResponse({ success: false, error: "Invalid JSON body." }, 400, "no-store");
-    }
-
-    const trackPath = String(body.path || "").trim();
-    const engine = normalizeCacheEngine(body.engine || body.data?.engine);
-    if (!trackPath) {
-      return jsonResponse({ success: false, error: "Missing 'path' in request body." }, 400, "no-store");
-    }
-
-    const cacheKey = `${trackPath}::${engine}`;
-    const updatedAt = Date.now();
-    const hasExplicitOffset = typeof body.syncOffsetSec === "number" && Number.isFinite(body.syncOffsetSec);
-
-    let dataObj = (body.data && typeof body.data === "object") ? { ...body.data } : null;
-    if (!dataObj) {
-      const existing = await env.DB.prepare(
-        "SELECT data_json, sync_offset_sec FROM lyrics_cache WHERE cache_key = ?"
-      ).bind(cacheKey).first();
-
-      if (!existing) {
-        return jsonResponse({ success: false, error: "Existing cached lyrics not found for offset update." }, 404, "no-store");
-      }
-      dataObj = JSON.parse(existing.data_json || "{}");
-    } else if (!hasExplicitOffset && typeof dataObj.syncOffsetSec !== "number") {
-      // Preserve any previously saved cross-device offset if caller uploaded lyrics without an offset
-      const existing = await env.DB.prepare(
-        "SELECT sync_offset_sec FROM lyrics_cache WHERE cache_key = ?"
-      ).bind(cacheKey).first();
-      if (existing && typeof existing.sync_offset_sec === "number") {
-        dataObj.syncOffsetSec = existing.sync_offset_sec;
-      }
-    }
-
-    const syncOffsetSec = normalizeOffsetSec(
-      hasExplicitOffset ? body.syncOffsetSec : dataObj.syncOffsetSec
-    );
-    dataObj.syncOffsetSec = syncOffsetSec;
-    dataObj.engine = engine;
-    dataObj.updatedAt = updatedAt;
-
-    await env.DB.prepare(`
-      INSERT INTO lyrics_cache (cache_key, track_path, engine, data_json, sync_offset_sec, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?)
-      ON CONFLICT(cache_key) DO UPDATE SET
-        track_path = excluded.track_path,
-        engine = excluded.engine,
-        data_json = excluded.data_json,
-        sync_offset_sec = excluded.sync_offset_sec,
-        updated_at = excluded.updated_at
-    `).bind(cacheKey, trackPath, engine, JSON.stringify(dataObj), syncOffsetSec, updatedAt).run();
-
-    return jsonResponse({ success: true, cacheKey, syncOffsetSec, updatedAt }, 200, "no-store");
-  }
-
-  return jsonResponse({ success: false, error: "Method not allowed. Use GET, PUT, or POST." }, 405, "no-store");
+async function readSaved(db, path, engine) {
+  const row = await db.prepare("SELECT data_json, sync_offset_sec, updated_at FROM lyrics_cache WHERE cache_key = ?")
+    .bind(`${path}::${engine}`).first();
+  if (!row) return null;
+  return { ...JSON.parse(row.data_json), syncOffsetSec: normalizeOffsetSec(row.sync_offset_sec), updatedAt: row.updated_at };
 }
 
-export async function handleLyrics(request, env, url, ctx = null) {
-  const pathname = url.pathname.replace(/\/+$/, "") || "/";
-  if (pathname === "/lyrics/cache") {
-    return handleLyricsCache(request, env, url);
-  }
-
-  let videoId = null;
-  let title = null;
-  let artist = null;
-  let duration = null;
-  let trackPath = (url.searchParams.get("path") || "").trim();
-  let engine = (url.searchParams.get("engine") || url.searchParams.get("mode") || "standard").toLowerCase();
-  let bodyGeminiKey = "";
-  let isFresh = url.searchParams.get("nocache") === "1" || url.searchParams.get("fresh") === "1";
-
-  if (pathname === "/lyrics/ai") {
-    engine = "gemini";
-  }
-
-  if (request.method === "POST") {
-    try {
-      const body = await request.json();
-      videoId = extractVideoId(body.videoId || body.id || body.v || body.url);
-      title = body.title || body.trackName || body.name || null;
-      artist = body.artist || body.artistName || null;
-      duration = body.duration || null;
-      if (body.path) trackPath = String(body.path).trim();
-      if (body.fresh === true || body.fresh === 1 || body.nocache === true) {
-        isFresh = true;
-      }
-      if (body.engine || body.mode) {
-        engine = String(body.engine || body.mode).toLowerCase();
-      }
-      if (body.geminiKey) {
-        bodyGeminiKey = String(body.geminiKey).trim();
-      }
-    } catch (_) {
-      return jsonResponse({ success: false, error: "Invalid JSON body in POST request." }, 400);
-    }
-  } else if (request.method === "GET") {
-    if (url.pathname.startsWith("/lyrics/") && url.pathname !== "/lyrics/ai") {
-      videoId = extractVideoId(url.pathname.slice("/lyrics/".length));
-    }
-
-    if (!videoId) {
-      videoId = extractVideoId(
-        url.searchParams.get("videoId") ||
-        url.searchParams.get("v") ||
-        url.searchParams.get("id") ||
-        url.searchParams.get("url")
-      );
-    }
-
-    title = url.searchParams.get("title") || url.searchParams.get("track") || url.searchParams.get("name") || null;
-    artist = url.searchParams.get("artist") || url.searchParams.get("author") || null;
-    duration = url.searchParams.get("duration") || null;
-
-    const q = url.searchParams.get("q");
-    if (q && !title) {
-      title = q;
-    }
-  } else {
-    return jsonResponse({ success: false, error: "Method not allowed. Use GET or POST." }, 405);
-  }
-
-  if (!videoId && !title && !artist) {
-    return jsonResponse(
-      {
-        success: false,
-        error: "Missing search criteria. Provide videoId (e.g. ?videoId=...) or title/artist (e.g. ?title=...&artist=...)."
-      },
-      400
-    );
-  }
-
-  const isGeminiMode = engine === "gemini" || engine === "ai";
-  const geminiKey = (request.headers.get("X-Gemini-Key") || bodyGeminiKey || env?.GEMINI_API_KEY || "").trim();
-
-  if (isGeminiMode) {
-    if (!geminiKey) {
-      return jsonResponse({
-        success: false,
-        engine: "gemini",
-        error: "Missing Gemini API key. Enter your Gemini API key in Trove Settings."
-      }, 400, "no-store");
-    }
-
-    const aiCachePath =
-      `/lyrics?engine=gemini` +
-      `&title=${encodeURIComponent(String(title || "").trim().toLowerCase())}` +
-      `&artist=${encodeURIComponent(String(artist || "").trim().toLowerCase())}`;
-
-    if (!isFresh) {
-      if (trackPath && env && env.DB) {
-        try {
-          await ensureSchema(env.DB);
-          const d1Row = await env.DB.prepare(
-            "SELECT data_json, sync_offset_sec, updated_at FROM lyrics_cache WHERE cache_key = ?"
-          ).bind(`${trackPath}::gemini`).first();
-          if (d1Row && d1Row.data_json) {
-            const d1Data = JSON.parse(d1Row.data_json);
-            if (d1Data && d1Data.success) {
-              d1Data.syncOffsetSec = normalizeOffsetSec(
-                typeof d1Data.syncOffsetSec === "number" ? d1Data.syncOffsetSec : d1Row.sync_offset_sec
-              );
-              d1Data.updatedAt = d1Row.updated_at;
-              return jsonResponse(d1Data, 200, "no-store", { "X-Trove-Cache": "D1-HIT" });
-            }
-          }
-        } catch (_) {}
-      }
-      const cachedAi = await getAuthorizedEdgeCache(aiCachePath, env, url.origin);
-      if (cachedAi && cachedAi.success) {
-        return jsonResponse(cachedAi, 200, "no-store", { "X-Trove-Cache": "HIT" });
-      }
-    }
-
-    try {
-      const aiResult = await runGeminiLyricsLoop({ title, artist, duration, geminiKey, videoId });
-      if (aiResult.success) {
-        if (trackPath && env && env.DB) {
-          const persistToD1 = (async () => {
-            await ensureSchema(env.DB);
-            const cacheKey = `${trackPath}::gemini`;
-            const existing = await env.DB.prepare(
-              "SELECT sync_offset_sec FROM lyrics_cache WHERE cache_key = ?"
-            ).bind(cacheKey).first();
-            const syncOffsetSec = existing ? normalizeOffsetSec(existing.sync_offset_sec) : 0;
-            const updatedAt = Date.now();
-            aiResult.syncOffsetSec = syncOffsetSec;
-            aiResult.updatedAt = updatedAt;
-            await env.DB.prepare(`
-              INSERT INTO lyrics_cache (cache_key, track_path, engine, data_json, sync_offset_sec, updated_at)
-              VALUES (?, ?, 'gemini', ?, ?, ?)
-              ON CONFLICT(cache_key) DO UPDATE SET
-                data_json = excluded.data_json,
-                sync_offset_sec = excluded.sync_offset_sec,
-                updated_at = excluded.updated_at
-            `).bind(cacheKey, trackPath, JSON.stringify(aiResult), syncOffsetSec, updatedAt).run();
-          })().catch(() => {});
-          if (ctx && typeof ctx.waitUntil === "function") {
-            ctx.waitUntil(persistToD1);
-          } else {
-            await persistToD1;
-          }
-        }
-        putAuthorizedEdgeCache(aiCachePath, aiResult, 86400, ctx, env, url.origin);
-        return jsonResponse(aiResult, 200, "no-store", { "X-Trove-Cache": isFresh ? "BYPASS" : "MISS" });
-      }
-      return jsonResponse(aiResult, 404, "no-store");
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      return jsonResponse({ success: false, engine: "gemini", error: message }, 502, "no-store");
-    }
-  }
-
-  const edgeCachePath =
-    `/lyrics?videoId=${encodeURIComponent(videoId || "")}` +
-    `&title=${encodeURIComponent(String(title || "").trim().toLowerCase())}` +
-    `&artist=${encodeURIComponent(String(artist || "").trim().toLowerCase())}`;
-
-  if (request.method === "GET" && !isFresh) {
-    const cached = await getAuthorizedEdgeCache(edgeCachePath, env, url.origin);
-    if (cached && cached.success) {
-      return jsonResponse(cached, 200, 24, { "X-Trove-Cache": "HIT" });
-    }
-  }
-
-  try {
-    const result = await resolveLyrics({ videoId, title, artist, duration });
-    if (result.success) {
-      if (request.method === "GET") {
-        putAuthorizedEdgeCache(edgeCachePath, result, 86400, ctx, env, url.origin);
-      }
-      const cachePolicy = request.method === "GET" && !isFresh ? 24 : "no-store";
-      return jsonResponse(result, 200, cachePolicy, {
-        "X-Trove-Cache": request.method === "GET" ? (isFresh ? "BYPASS" : "MISS") : "BYPASS"
-      });
-    }
-    return jsonResponse(result, 404, "no-store");
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return jsonResponse({ success: false, error: message }, 502);
-  }
+/** Save lyrics, an offset, or both. Whatever is left out keeps its saved value. */
+async function save(db, path, engine, data, offset) {
+  const existing = await readSaved(db, path, engine);
+  if (!data && !existing) throw new HttpError(404, "No saved lyrics to adjust.");
+  const updatedAt = Date.now();
+  const syncOffsetSec = normalizeOffsetSec(offset ?? existing?.syncOffsetSec ?? 0);
+  const saved = { ...(data || existing), engine, syncOffsetSec, updatedAt };
+  await db.prepare(`
+    INSERT INTO lyrics_cache (cache_key, track_path, engine, data_json, sync_offset_sec, updated_at)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+    ON CONFLICT(cache_key) DO UPDATE SET data_json = ?4, sync_offset_sec = ?5, updated_at = ?6
+  `).bind(`${path}::${engine}`, path, engine, JSON.stringify(saved), syncOffsetSec, updatedAt).run();
+  return saved;
 }
 
+// --- Routes -------------------------------------------------------------------------------------
+
+async function lookUp(env, url, ctx) {
+  const get = (name) => str(url.searchParams.get(name), 300);
+  const song = { videoId: get("videoId"), title: get("title"), artist: get("artist"), duration: Number(get("duration")) || 0 };
+  if (!song.title && !song.videoId) throw new HttpError(400, "Send a title or a videoId.");
+  const cachePath = `/lyrics/v2?${new URLSearchParams({ ...song, duration: Math.round(song.duration) })}`;
+  if (!url.searchParams.has("fresh")) {
+    const cached = await getAuthorizedEdgeCache(cachePath, env, url.origin);
+    if (cached) return jsonResponse(cached, cached.success ? 200 : 404);
+  }
+  const { certain, ...result } = await findLyrics(song);
+  if (result.success) putAuthorizedEdgeCache(cachePath, result, 30 * DAY, ctx, env, url.origin);
+  else if (certain) putAuthorizedEdgeCache(cachePath, result, 3 * DAY, ctx, env, url.origin);
+  return jsonResponse(result, result.success ? 200 : 404);
+}
+
+async function askGemini(request, env) {
+  const body = await readJson(request);
+  const path = str(body.path, 1000);
+  if (!path || !body.title) throw new HttpError(400, "Send a path and a title.");
+  if (!env.GEMINI_API_KEY) throw new HttpError(503, "The GEMINI_API_KEY secret is not set on the Worker.");
+  if (!body.fresh) {
+    const saved = await readSaved(env.DB, path, "gemini");
+    if (saved?.success) return jsonResponse(saved);
+  }
+  let result;
+  try {
+    result = await runGeminiLyricsLoop({
+      title: str(body.title, 300), artist: str(body.artist, 300), duration: Number(body.duration) || 0,
+      geminiKey: env.GEMINI_API_KEY
+    });
+  } catch (err) {
+    console.warn("Gemini lyrics failed:", err);
+    throw new HttpError(502, "The AI lyrics search failed. Try again later.");
+  }
+  if (!result.success) return jsonResponse(result, 404);
+  return jsonResponse(await save(env.DB, path, "gemini", result));
+}
+
+export async function handleLyrics(request, env, url, ctx) {
+  const route = `${request.method} ${url.pathname}`;
+  if (route === "GET /lyrics") return lookUp(env, url, ctx);
+  if (route === "POST /lyrics/ai") return askGemini(request, env);
+  if (route === "GET /lyrics/cache") {
+    const data = await readSaved(env.DB, str(url.searchParams.get("path"), 1000), engineOf(url.searchParams.get("engine")));
+    return data ? jsonResponse({ success: true, data }) : jsonResponse({ success: false, notFound: true }, 404);
+  }
+  if (route === "PUT /lyrics/cache") {
+    const body = await readJson(request);
+    const path = str(body.path, 1000);
+    if (!path) throw new HttpError(400, "Missing 'path'.");
+    const offset = Number.isFinite(body.syncOffsetSec) ? body.syncOffsetSec : undefined;
+    const data = body.data && typeof body.data === "object" ? body.data : null;
+    return jsonResponse({ success: true, data: await save(env.DB, path, engineOf(body.engine), data, offset) });
+  }
+  throw new HttpError(404, "Unknown lyrics route.");
+}

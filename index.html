@@ -2,2058 +2,273 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Trove · Media Vault</title>
-
-  <!-- PWA Web App Manifest & Colors -->
-  <link rel="manifest" href="./manifest.json">
-  <meta name="theme-color" content="#22333b">
-  <meta name="description" content="Personal media vault and streaming audio/video player">
-
-  <!-- Apple iOS Mobile Web App Meta & Touch Icons -->
+  <!-- csp -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Trove</title>
+  <meta name="description" content="Personal music and video library">
+  <meta name="theme-color" content="#fbf9f6">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Trove">
-  <link rel="apple-touch-icon" href="./assets/icons/icon-180x180.png">
-  <link rel="apple-touch-icon" sizes="152x152" href="./assets/icons/icon-152x152.png">
-  <link rel="apple-touch-icon" sizes="180x180" href="./assets/icons/icon-180x180.png">
-  <link rel="apple-touch-icon" sizes="192x192" href="./assets/icons/icon-192x192.png">
-
-  <!-- Favicons -->
-  <link rel="icon" type="image/png" sizes="32x32" href="./assets/icons/icon-32x32.png">
-  <link rel="icon" type="image/png" sizes="16x16" href="./assets/icons/icon-16x16.png">
-  <link rel="shortcut icon" href="./assets/icons/icon-32x32.png">
-
-  <!-- Instant Theme Initializer (Prevents Theme Flash/FOUT before render) -->
-  <script>
-    (function() {
-      try {
-        const savedTheme = localStorage.getItem('trove_theme');
-        const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-        if (savedTheme === 'dark' || (!savedTheme && prefersDark)) {
-          document.documentElement.classList.add('dark');
-          const metaTheme = document.querySelector('meta[name="theme-color"]');
-          if (metaTheme) metaTheme.setAttribute('content', '#0e1116');
-        } else {
-          document.documentElement.classList.remove('dark');
-          const metaTheme = document.querySelector('meta[name="theme-color"]');
-          if (metaTheme) metaTheme.setAttribute('content', '#22333b');
-        }
-      } catch (e) {}
-    })();
-  </script>
-
-  <!-- Google Fonts (Preloaded & Non-render-blocking) -->
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" crossorigin="anonymous">
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" media="print" onload="this.media='all'" crossorigin="anonymous">
-  <noscript>
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap">
-  </noscript>
-
-  <!-- Tailwind CSS (Self-hosted for Offline Support) -->
-  <script src="./assets/vendor/tailwindcss.js"></script>
-  <script>
-    if (typeof tailwind !== 'undefined') {
-      tailwind.config = {
-        darkMode: 'class',
-        theme: {
-          extend: {
-            colors: {
-              'black': '#0a0908',
-              'jet-black': '#22333b',
-              'almond-cream': '#eae0d5',
-              'khaki-beige': '#c6ac8f',
-              'stone-brown': '#5e503f',
-            },
-            fontFamily: {
-              sans: ['"Plus Jakarta Sans"', 'sans-serif'],
-              mono: ['"JetBrains Mono"', 'monospace'],
-            }
-          }
-        }
-      };
-    }
-  </script>
-
-  <!-- Minimal Style Overrides & Variables -->
-  <link rel="stylesheet" href="./style.css">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="32x32" href="./icons/icon-32x32.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180x180.png">
+  <script src="./theme.js"></script>
+  <link rel="stylesheet" href="./src/styles.css">
+  <script type="module" src="./src/main.js"></script>
 </head>
-<body class="h-screen overflow-hidden text-black dark:text-[#f3f4f6] antialiased bg-[#fbf9f6] dark:bg-[#0e1116] transition-colors duration-200">
-  <div class="max-w-6xl mx-auto px-2.5 py-1.5 sm:px-4 sm:py-2 md:px-5 md:py-2.5 flex flex-col h-full gap-1.5 sm:gap-2">
-    
-    <!-- Clean Top Bar Header (Always in place) -->
-    <header class="relative z-30 shrink-0 flex items-center justify-between gap-2 px-3 py-1.5 sm:px-4 sm:py-2 bg-white dark:bg-[#15181f] border border-almond-cream dark:border-[#262c38] rounded-xl shadow-sm transition-colors duration-200">
-      <!-- Left: Just the clean name 'Trove' -->
-      <div class="flex items-center shrink-0">
-        <h1 class="text-base sm:text-lg font-bold tracking-tight text-jet-black dark:text-white leading-none select-none">Trove</h1>
-      </div>
-
-      <!-- Center: Consolidated Metrics in Top Bar (Compact & mobile-friendly) -->
-      <div class="flex items-center gap-1.5 sm:gap-2.5 px-2 py-0.5 sm:px-2.5 sm:py-1 bg-almond-cream/25 dark:bg-[#1e222c] border border-almond-cream/70 dark:border-[#282e3b] rounded-lg text-[11px] sm:text-xs font-mono text-stone-brown dark:text-[#9aa4b2]">
-        <div class="flex items-center gap-1">
-          <span class="text-stone-brown/60 dark:text-[#758092]">Files:</span>
-          <strong id="stat-total-files" class="text-jet-black dark:text-white font-semibold">--</strong>
-        </div>
-        <span class="text-khaki-beige dark:text-[#c6ac8f] select-none">•</span>
-        <div class="flex items-center gap-1">
-          <span class="text-stone-brown/60 dark:text-[#758092]">Music:</span>
-          <strong id="stat-music-count" class="text-jet-black dark:text-white font-semibold">--</strong>
-        </div>
-        <span class="text-khaki-beige dark:text-[#c6ac8f] select-none hidden xs:inline">•</span>
-        <div class="items-center gap-1 hidden xs:flex">
-          <span class="text-stone-brown/60 dark:text-[#758092]">Videos:</span>
-          <strong id="stat-video-count" class="text-jet-black dark:text-white font-semibold">--</strong>
-        </div>
-        <span class="text-khaki-beige dark:text-[#c6ac8f] select-none hidden sm:inline">•</span>
-        <div class="items-center gap-1 hidden sm:flex">
-          <span class="text-stone-brown/60 dark:text-[#758092]">Size:</span>
-          <strong id="stat-total-size" class="text-jet-black dark:text-white font-semibold">--</strong>
-        </div>
-      </div>
-
-      <!-- Right: Action Buttons (Responsive: Desktop rows vs Mobile Dropdown) -->
-      <div class="flex items-center gap-1 sm:gap-1.5 shrink-0 relative">
-        <!-- Direct Primary Action: Import (Always accessible on both mobile and desktop) -->
-        <button id="import-btn" class="w-8 h-8 inline-flex items-center justify-center rounded-lg bg-jet-black text-white hover:bg-black dark:bg-[#f3f4f6] dark:text-[#0e1116] dark:hover:bg-white transition shadow-sm shrink-0" title="Import from YouTube">
-          <i data-lucide="download" class="w-4 h-4"></i>
-        </button>
-
-        <!-- Desktop Action Buttons (Hidden on mobile < 640px) -->
-        <button id="theme-toggle-btn" class="hidden sm:inline-flex w-8 h-8 items-center justify-center rounded-lg bg-white dark:bg-[#15181f] border border-khaki-beige dark:border-[#353c4d] text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#202532] transition shadow-sm select-none" title="Toggle Theme (Light / Dark)">
-          <i data-lucide="moon" class="w-4 h-4 text-stone-brown dark:text-[#c6ac8f]" id="theme-toggle-icon"></i>
-          <span class="sr-only">Toggle Theme</span>
-        </button>
-
-        <button id="activity-btn" class="relative hidden sm:inline-flex w-8 h-8 items-center justify-center rounded-lg bg-white dark:bg-[#15181f] border border-khaki-beige dark:border-[#353c4d] text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#202532] transition shadow-sm select-none" title="Ingestion Activity">
-          <i data-lucide="activity" class="w-4 h-4 text-stone-brown dark:text-[#c6ac8f]" id="activity-btn-icon"></i>
-          <span id="activity-btn-dot" class="hidden absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
-          <span id="activity-btn-label" class="sr-only">Activity</span>
-        </button>
-
-        <button id="refresh-btn" class="hidden sm:inline-flex w-8 h-8 items-center justify-center rounded-lg bg-white dark:bg-[#15181f] border border-khaki-beige dark:border-[#353c4d] text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#202532] transition shadow-sm" title="Refresh Vault">
-          <i data-lucide="refresh-cw" class="w-4 h-4 text-stone-brown dark:text-[#c6ac8f]"></i>
-        </button>
-
-        <button id="playlists-btn" class="hidden sm:inline-flex w-8 h-8 items-center justify-center rounded-lg bg-white dark:bg-[#15181f] border border-khaki-beige dark:border-[#353c4d] text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#202532] transition shadow-sm" title="Custom Playlists & Queue">
-          <i data-lucide="list-music" class="w-4 h-4 text-stone-brown dark:text-[#c6ac8f]"></i>
-          <span class="sr-only">Playlists</span>
-        </button>
-
-        <button id="auth-settings-btn" class="hidden sm:inline-flex w-8 h-8 items-center justify-center rounded-lg bg-white dark:bg-[#15181f] border border-khaki-beige dark:border-[#353c4d] text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#202532] transition shadow-sm" title="Settings & Access Tokens">
-          <i data-lucide="settings" class="w-4 h-4 text-stone-brown dark:text-[#c6ac8f]" id="auth-settings-icon"></i>
-          <span id="auth-btn-label" class="sr-only">Settings</span>
-        </button>
-
-        <!-- Mobile 3-Lines Menu Button (Visible ONLY on mobile < 640px) -->
-        <div class="relative shrink-0 sm:hidden" id="mobile-menu-container">
-          <button id="mobile-menu-btn" type="button" class="w-8 h-8 inline-flex items-center justify-center rounded-lg bg-white dark:bg-[#15181f] border border-khaki-beige dark:border-[#353c4d] text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#202532] transition shadow-sm select-none" title="Menu">
-            <i data-lucide="menu" class="w-4 h-4 text-stone-brown dark:text-[#c6ac8f]" id="mobile-menu-icon"></i>
-            <span class="sr-only">Menu</span>
-          </button>
-
-          <!-- Mobile Dropdown Menu (Collapses: Theme, Activity, Refresh, Token) -->
-          <div id="mobile-nav-menu" class="absolute right-0 top-full mt-2 w-52 bg-white dark:bg-[#191d26] border border-almond-cream dark:border-[#2b3240] rounded-xl shadow-[0_12px_40px_rgba(0,0,0,0.35)] z-[100] py-1.5 hidden animate-in fade-in select-none">
-            <div class="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-stone-brown/60 dark:text-[#758092]">Options</div>
-
-            <!-- Theme Switcher -->
-            <button type="button" id="mobile-theme-btn" class="w-full px-3 py-2 text-xs text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#222734] flex items-center justify-between transition text-left">
-              <div class="flex items-center gap-2.5">
-                <i data-lucide="moon" class="w-4 h-4 text-stone-brown dark:text-[#c6ac8f]" id="mobile-theme-icon"></i>
-                <span id="mobile-theme-label" class="font-medium">Dark Mode</span>
-              </div>
-              <span id="mobile-theme-badge" class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-almond-cream/60 dark:bg-[#242a38] text-stone-brown dark:text-[#c6ac8f]">Off</span>
-            </button>
-
-            <!-- Live Ingestion Activity -->
-            <button type="button" id="mobile-activity-btn" class="w-full px-3 py-2 text-xs text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#222734] flex items-center justify-between transition text-left">
-              <div class="flex items-center gap-2.5">
-                <i data-lucide="activity" class="w-4 h-4 text-stone-brown dark:text-[#c6ac8f]" id="mobile-activity-icon"></i>
-                <span class="font-medium">Activity</span>
-              </div>
-              <div class="w-2 h-2 rounded-full bg-amber-500 animate-pulse hidden" id="mobile-activity-dot"></div>
-            </button>
-
-            <!-- Playlists & Queue -->
-            <button type="button" id="mobile-playlists-btn" class="w-full px-3 py-2 text-xs text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#222734] flex items-center justify-between transition text-left">
-              <div class="flex items-center gap-2.5">
-                <i data-lucide="list-music" class="w-4 h-4 text-stone-brown dark:text-[#c6ac8f]"></i>
-                <span class="font-medium">Playlists & Queue</span>
-              </div>
-            </button>
-
-            <!-- Refresh / Resync Vault -->
-            <button type="button" id="mobile-refresh-btn" class="w-full px-3 py-2 text-xs text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#222734] flex items-center justify-between transition text-left">
-              <div class="flex items-center gap-2.5">
-                <i data-lucide="refresh-cw" class="w-4 h-4 text-stone-brown dark:text-[#c6ac8f]"></i>
-                <span class="font-medium">Refresh Vault</span>
-              </div>
-            </button>
-
-            <!-- Settings / Access Tokens -->
-            <button type="button" id="mobile-auth-btn" class="w-full px-3 py-2 text-xs text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#222734] flex items-center justify-between transition text-left border-t border-almond-cream/60 dark:border-[#252a36] mt-1 pt-2">
-              <div class="flex items-center gap-2.5">
-                <i data-lucide="settings" class="w-4 h-4 text-stone-brown dark:text-[#c6ac8f]"></i>
-                <span class="font-medium">Settings</span>
-              </div>
-              <span id="mobile-auth-badge" class="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-almond-cream/60 dark:bg-[#242a38] text-stone-brown dark:text-[#c6ac8f]">Tokens</span>
-            </button>
-          </div>
+<body>
+  <!-- icons -->
+  <div class="mx-auto flex h-[100dvh] max-w-6xl flex-col gap-1.5 px-2.5 py-1.5 sm:gap-2 sm:px-4 sm:py-2">
+    <header class="flex shrink-0 items-center justify-between gap-2 rounded-xl border border-line bg-surface px-3 py-1.5 shadow-sm sm:px-4 sm:py-2">
+      <h1 class="text-base font-bold tracking-tight text-heading sm:text-lg">Trove</h1>
+      <p id="stats" class="truncate rounded-lg border border-line bg-subtle px-2 py-1 font-mono text-[11px] text-muted sm:text-xs"></p>
+      <div class="flex items-center gap-1.5">
+        <button id="import-btn" type="button" class="btn-tool w-8 px-0 btn-primary" title="Download from YouTube" aria-label="Download from YouTube"><i data-icon="download" class="w-4 h-4"></i></button>
+        <button id="activity-btn" type="button" class="btn-tool w-8 px-0 relative hidden sm:inline-flex" title="Activity" aria-label="Activity"><i data-icon="activity" class="w-4 h-4"></i><span data-ingest-dot hidden class="absolute -right-0.5 -top-0.5 h-2 w-2 animate-pulse rounded-full bg-busy"></span></button>
+        <button id="playlists-btn" type="button" class="btn-tool w-8 px-0" title="Playlists and queue" aria-label="Playlists and queue"><i data-icon="list-music" class="w-4 h-4"></i></button>
+        <button id="menu-btn" type="button" class="btn-tool w-8 px-0 relative" title="Menu" aria-label="Menu"><i data-icon="menu" class="w-4 h-4"></i><span data-ingest-dot hidden class="absolute -right-0.5 -top-0.5 h-2 w-2 animate-pulse rounded-full bg-busy sm:hidden"></span></button>
+        <div id="main-menu" popover role="menu" class="menu">
+          <button type="button" class="menu-item" role="menuitemradio" aria-checked="false" id="theme-btn"><i data-icon="moon" class="w-4 h-4 text-muted"></i><span>Dark theme</span><i data-icon="check" class="check"></i></button>
+          <button type="button" class="menu-item" role="menuitem" data-open="activity"><i data-icon="activity" class="w-4 h-4 text-muted"></i><span>Activity</span></button>
+          <button type="button" class="menu-item" role="menuitem" id="refresh-btn"><i data-icon="refresh-cw" class="w-4 h-4 text-muted"></i><span>Refresh library</span></button>
+          <button type="button" class="menu-item" role="menuitem" data-open="settings"><i data-icon="settings" class="w-4 h-4 text-muted"></i><span>Settings</span></button>
         </div>
       </div>
     </header>
 
-    <!-- Explorer Workspace (Fills all remaining height) -->
-    <main class="flex-1 flex flex-col gap-1.5 sm:gap-2 min-h-0">
-      <!-- Toolbar: Search on left (compact width), Dropdown Filter & Single View Toggle on right (Always 1 row) -->
-      <div class="shrink-0 flex items-center justify-between gap-1.5 sm:gap-2 relative z-20">
-        <!-- Search Input (Compact, not stretched) -->
-        <div class="relative w-44 sm:w-60 md:w-72 shrink-0">
-          <i data-lucide="search" class="w-3.5 h-3.5 absolute left-2.5 sm:left-3 top-1/2 -translate-y-1/2 text-stone-brown/60 dark:text-[#758092] pointer-events-none"></i>
-          <input 
-            type="text" 
-            id="search-input" 
-            placeholder="Search files..." 
-            class="w-full pl-8 sm:pl-9 pr-7 sm:pr-8 py-1.5 text-xs sm:text-sm bg-white dark:bg-[#15181f] border border-khaki-beige dark:border-[#353c4d] rounded-lg text-black dark:text-[#f3f4f6] placeholder-stone-brown/50 dark:placeholder-[#758092] focus:outline-none focus:ring-2 focus:ring-jet-black/20 dark:focus:ring-white/20 focus:border-jet-black dark:focus:border-white/50 transition"
-            autocomplete="off"
-          >
-          <button id="clear-search-btn" class="absolute right-2 top-1/2 -translate-y-1/2 text-stone-brown/60 dark:text-[#758092] hover:text-black dark:hover:text-white hidden" title="Clear">
-            <i data-lucide="x" class="w-3.5 h-3.5"></i>
-          </button>
+    <main class="flex min-h-0 flex-1 flex-col gap-1.5 sm:gap-2">
+      <div class="flex shrink-0 items-center justify-between gap-1.5 sm:gap-2">
+        <div class="relative min-w-0 flex-1 sm:max-w-72">
+          <i data-icon="search" class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-faint"></i>
+          <input id="search" type="search" placeholder="Search songs…" aria-label="Search songs" autocomplete="off" enterkeyhint="search" class="input h-8 rounded-lg py-1 pl-8 sm:text-sm [&::-webkit-search-cancel-button]:hidden">
+          <button id="search-clear" type="button" hidden class="btn-icon absolute right-0 top-0 h-8 w-8" title="Clear search" aria-label="Clear search"><i data-icon="x" class="w-3.5 h-3.5"></i></button>
         </div>
-
-        <!-- Right Controls: Filter Dropdown & View Toggle -->
-        <div class="flex items-center gap-1.5 sm:gap-2">
-          <!-- Filter Dropdown (Custom styled, floating on top) -->
-          <div class="relative shrink-0 z-40" id="filter-dropdown-container">
-            <button id="filter-dropdown-btn" type="button" class="h-8 inline-flex items-center gap-1.5 px-2.5 text-xs font-semibold rounded-lg bg-white dark:bg-[#15181f] border border-khaki-beige dark:border-[#353c4d] text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#202532] transition shadow-sm select-none" title="Filter by file type">
-              <i data-lucide="layers" class="w-3.5 h-3.5 text-stone-brown dark:text-[#c6ac8f]" id="filter-active-icon"></i>
-              <span id="filter-active-label" class="hidden sm:inline">All</span>
-              <i data-lucide="chevron-down" class="w-3 h-3 text-stone-brown dark:text-[#c6ac8f]"></i>
-            </button>
-            <!-- Floating Dropdown Menu -->
-            <div id="filter-dropdown-menu" class="absolute right-0 top-full mt-1.5 w-48 bg-white dark:bg-[#191d26] border border-almond-cream dark:border-[#2b3240] rounded-xl shadow-xl z-50 py-1.5 hidden animate-in fade-in slide-in-from-top-1 select-none">
-              <div class="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-stone-brown/60 dark:text-[#758092] select-none">Filter by Type</div>
-              <button type="button" class="filter-option w-full px-3 py-1.5 text-xs text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#222734] flex items-center justify-between transition text-left" data-filter="all">
-                <div class="flex items-center gap-2">
-                  <i data-lucide="layers" class="w-3.5 h-3.5 text-stone-brown dark:text-[#9aa4b2]"></i>
-                  <span class="font-medium">All Files</span>
-                </div>
-                <i data-lucide="check" class="w-3.5 h-3.5 filter-check-icon text-jet-black dark:text-[#c6ac8f]"></i>
-              </button>
-              <button type="button" class="filter-option w-full px-3 py-1.5 text-xs text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#222734] flex items-center justify-between transition text-left" data-filter="music">
-                <div class="flex items-center gap-2">
-                  <i data-lucide="music" class="w-3.5 h-3.5 text-stone-brown dark:text-[#9aa4b2]"></i>
-                  <span class="font-medium">Music</span>
-                </div>
-                <i data-lucide="check" class="w-3.5 h-3.5 filter-check-icon text-jet-black dark:text-[#c6ac8f] hidden"></i>
-              </button>
-              <button type="button" class="filter-option w-full px-3 py-1.5 text-xs text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#222734] flex items-center justify-between transition text-left" data-filter="video">
-                <div class="flex items-center gap-2">
-                  <i data-lucide="video" class="w-3.5 h-3.5 text-stone-brown dark:text-[#9aa4b2]"></i>
-                  <span class="font-medium">Video</span>
-                </div>
-                <i data-lucide="check" class="w-3.5 h-3.5 filter-check-icon text-jet-black dark:text-[#c6ac8f] hidden"></i>
-              </button>
-              <button type="button" class="filter-option w-full px-3 py-1.5 text-xs text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#222734] flex items-center justify-between transition text-left" data-filter="document">
-                <div class="flex items-center gap-2">
-                  <i data-lucide="file-text" class="w-3.5 h-3.5 text-stone-brown dark:text-[#9aa4b2]"></i>
-                  <span class="font-medium">Text / Docs (.txt, .json)</span>
-                </div>
-                <i data-lucide="check" class="w-3.5 h-3.5 filter-check-icon text-jet-black dark:text-[#c6ac8f] hidden"></i>
-              </button>
-              <button type="button" class="filter-option w-full px-3 py-1.5 text-xs text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#222734] flex items-center justify-between transition text-left" data-filter="image">
-                <div class="flex items-center gap-2">
-                  <i data-lucide="image" class="w-3.5 h-3.5 text-stone-brown dark:text-[#9aa4b2]"></i>
-                  <span class="font-medium">Images</span>
-                </div>
-                <i data-lucide="check" class="w-3.5 h-3.5 filter-check-icon text-jet-black dark:text-[#c6ac8f] hidden"></i>
-              </button>
-              <button type="button" class="filter-option w-full px-3 py-1.5 text-xs text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#222734] flex items-center justify-between transition text-left" data-filter="other">
-                <div class="flex items-center gap-2">
-                  <i data-lucide="file" class="w-3.5 h-3.5 text-stone-brown dark:text-[#9aa4b2]"></i>
-                  <span class="font-medium">Other</span>
-                </div>
-                <i data-lucide="check" class="w-3.5 h-3.5 filter-check-icon text-jet-black dark:text-[#c6ac8f] hidden"></i>
-              </button>
-            </div>
+        <div class="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <button id="filter-btn" type="button" class="btn-tool" aria-label="Filter by type" title="Filter by type"><i data-icon="layers" class="w-3.5 h-3.5 text-muted"></i><span id="filter-label" class="hidden sm:inline">All</span></button>
+          <div id="filter-menu" popover role="menu" class="menu"><div class="menu-title">Show</div>
+            <button type="button" class="menu-item" role="menuitemradio" aria-checked="false" data-filter="all"><i data-icon="layers" class="w-4 h-4 text-muted"></i><span>All files</span><i data-icon="check" class="check"></i></button><button type="button" class="menu-item" role="menuitemradio" aria-checked="false" data-filter="music"><i data-icon="music" class="w-4 h-4 text-muted"></i><span>Music</span><i data-icon="check" class="check"></i></button><button type="button" class="menu-item" role="menuitemradio" aria-checked="false" data-filter="video"><i data-icon="video" class="w-4 h-4 text-muted"></i><span>Video</span><i data-icon="check" class="check"></i></button><button type="button" class="menu-item" role="menuitemradio" aria-checked="false" data-filter="document"><i data-icon="file-text" class="w-4 h-4 text-muted"></i><span>Documents</span><i data-icon="check" class="check"></i></button><button type="button" class="menu-item" role="menuitemradio" aria-checked="false" data-filter="image"><i data-icon="image" class="w-4 h-4 text-muted"></i><span>Images</span><i data-icon="check" class="check"></i></button><button type="button" class="menu-item" role="menuitemradio" aria-checked="false" data-filter="other"><i data-icon="file" class="w-4 h-4 text-muted"></i><span>Other</span><i data-icon="check" class="check"></i></button>
           </div>
-
-          <!-- Sort Dropdown (Custom styled, floating) -->
-          <div class="relative shrink-0 z-40" id="sort-dropdown-container">
-            <button id="sort-dropdown-btn" type="button" class="h-8 inline-flex items-center gap-1.5 px-2.5 text-xs font-semibold rounded-lg bg-white dark:bg-[#15181f] border border-khaki-beige dark:border-[#353c4d] text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#202532] transition shadow-sm select-none" title="Sort files">
-              <i data-lucide="arrow-up-down" class="w-3.5 h-3.5 text-stone-brown dark:text-[#c6ac8f]" id="sort-active-icon"></i>
-              <span id="sort-active-label" class="hidden sm:inline">Name</span>
-              <i data-lucide="chevron-down" class="w-3 h-3 text-stone-brown dark:text-[#c6ac8f]"></i>
-            </button>
-            <div id="sort-dropdown-menu" class="absolute right-0 top-full mt-1.5 w-48 bg-white dark:bg-[#191d26] border border-almond-cream dark:border-[#2b3240] rounded-xl shadow-xl z-50 py-1.5 hidden animate-in fade-in slide-in-from-top-1 select-none">
-              <div class="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-stone-brown/60 dark:text-[#758092] select-none">Sort by</div>
-              <button type="button" class="sort-option w-full px-3 py-1.5 text-xs text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#222734] flex items-center justify-between transition text-left" data-sort="date" data-order="desc">
-                <div class="flex items-center gap-2">
-                  <i data-lucide="calendar-arrow-down" class="w-3.5 h-3.5 text-stone-brown dark:text-[#9aa4b2]"></i>
-                  <span class="font-medium">Recently Added</span>
-                </div>
-                <i data-lucide="check" class="w-3.5 h-3.5 sort-check-icon text-jet-black dark:text-[#c6ac8f] hidden"></i>
-              </button>
-              <button type="button" class="sort-option w-full px-3 py-1.5 text-xs text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#222734] flex items-center justify-between transition text-left" data-sort="date" data-order="asc">
-                <div class="flex items-center gap-2">
-                  <i data-lucide="calendar-arrow-up" class="w-3.5 h-3.5 text-stone-brown dark:text-[#9aa4b2]"></i>
-                  <span class="font-medium">Oldest Added</span>
-                </div>
-                <i data-lucide="check" class="w-3.5 h-3.5 sort-check-icon text-jet-black dark:text-[#c6ac8f] hidden"></i>
-              </button>
-              <button type="button" class="sort-option w-full px-3 py-1.5 text-xs text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#222734] flex items-center justify-between transition text-left" data-sort="name" data-order="asc">
-                <div class="flex items-center gap-2">
-                  <i data-lucide="arrow-down-a-z" class="w-3.5 h-3.5 text-stone-brown dark:text-[#9aa4b2]"></i>
-                  <span class="font-medium">Name (A &rarr; Z)</span>
-                </div>
-                <i data-lucide="check" class="w-3.5 h-3.5 sort-check-icon text-jet-black dark:text-[#c6ac8f]"></i>
-              </button>
-              <button type="button" class="sort-option w-full px-3 py-1.5 text-xs text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#222734] flex items-center justify-between transition text-left" data-sort="name" data-order="desc">
-                <div class="flex items-center gap-2">
-                  <i data-lucide="arrow-down-z-a" class="w-3.5 h-3.5 text-stone-brown dark:text-[#9aa4b2]"></i>
-                  <span class="font-medium">Name (Z &rarr; A)</span>
-                </div>
-                <i data-lucide="check" class="w-3.5 h-3.5 sort-check-icon text-jet-black dark:text-[#c6ac8f] hidden"></i>
-              </button>
-              <button type="button" class="sort-option w-full px-3 py-1.5 text-xs text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#222734] flex items-center justify-between transition text-left" data-sort="size" data-order="desc">
-                <div class="flex items-center gap-2">
-                  <i data-lucide="arrow-down-wide-narrow" class="w-3.5 h-3.5 text-stone-brown dark:text-[#9aa4b2]"></i>
-                  <span class="font-medium">Size (Largest)</span>
-                </div>
-                <i data-lucide="check" class="w-3.5 h-3.5 sort-check-icon text-jet-black dark:text-[#c6ac8f] hidden"></i>
-              </button>
-              <button type="button" class="sort-option w-full px-3 py-1.5 text-xs text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#222734] flex items-center justify-between transition text-left" data-sort="size" data-order="asc">
-                <div class="flex items-center gap-2">
-                  <i data-lucide="arrow-down-narrow-wide" class="w-3.5 h-3.5 text-stone-brown dark:text-[#9aa4b2]"></i>
-                  <span class="font-medium">Size (Smallest)</span>
-                </div>
-                <i data-lucide="check" class="w-3.5 h-3.5 sort-check-icon text-jet-black dark:text-[#c6ac8f] hidden"></i>
-              </button>
-            </div>
+          <button id="sort-btn" type="button" class="btn-tool" aria-label="Sort" title="Sort"><i data-icon="arrow-up-down" class="w-3.5 h-3.5 text-muted"></i><span id="sort-label" class="hidden sm:inline">Name</span></button>
+          <div id="sort-menu" popover role="menu" class="menu"><div class="menu-title">Sort by</div>
+            <button type="button" class="menu-item" role="menuitemradio" aria-checked="false" data-sort="date-desc"><i data-icon="calendar-arrow-down" class="w-4 h-4 text-muted"></i><span>Recently added</span><i data-icon="check" class="check"></i></button><button type="button" class="menu-item" role="menuitemradio" aria-checked="false" data-sort="date-asc"><i data-icon="calendar-arrow-up" class="w-4 h-4 text-muted"></i><span>Oldest first</span><i data-icon="check" class="check"></i></button><button type="button" class="menu-item" role="menuitemradio" aria-checked="false" data-sort="name-asc"><i data-icon="arrow-down-a-z" class="w-4 h-4 text-muted"></i><span>Name (A to Z)</span><i data-icon="check" class="check"></i></button><button type="button" class="menu-item" role="menuitemradio" aria-checked="false" data-sort="name-desc"><i data-icon="arrow-down-z-a" class="w-4 h-4 text-muted"></i><span>Name (Z to A)</span><i data-icon="check" class="check"></i></button><button type="button" class="menu-item" role="menuitemradio" aria-checked="false" data-sort="size-desc"><i data-icon="arrow-down-wide-narrow" class="w-4 h-4 text-muted"></i><span>Largest first</span><i data-icon="check" class="check"></i></button><button type="button" class="menu-item" role="menuitemradio" aria-checked="false" data-sort="size-asc"><i data-icon="arrow-down-narrow-wide" class="w-4 h-4 text-muted"></i><span>Smallest first</span><i data-icon="check" class="check"></i></button>
           </div>
-
-          <!-- Single View Toggle Button (Tree / Flat) -->
-          <button id="view-toggle-btn" class="w-8 h-8 inline-flex items-center justify-center rounded-lg bg-white dark:bg-[#15181f] border border-khaki-beige dark:border-[#353c4d] text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#202532] transition shadow-sm shrink-0" title="Current: Tree View. Click to switch to Flat View.">
-            <i data-lucide="folder-tree" class="w-4 h-4 text-stone-brown dark:text-[#c6ac8f]" id="view-toggle-icon"></i>
-          </button>
-
-          <!-- Downloaded Only Filter Pill -->
-          <button id="btn-filter-downloaded" type="button" class="h-8 inline-flex items-center gap-1.5 px-2.5 text-xs font-semibold rounded-lg bg-white dark:bg-[#15181f] border border-khaki-beige dark:border-[#353c4d] text-stone-brown dark:text-[#9aa4b2] hover:text-jet-black dark:hover:text-white hover:bg-almond-cream/40 dark:hover:bg-[#202532] transition shadow-sm select-none shrink-0" title="Filter to show only downloaded / offline-cached tracks">
-            <i data-lucide="download-cloud" class="w-3.5 h-3.5"></i>
-            <span class="hidden sm:inline">Downloaded</span>
-          </button>
+          <button id="view-btn" type="button" class="btn-tool w-8 px-0" title="Show folders" aria-label="Show folders"><i data-icon="folder-tree" class="w-4 h-4"></i></button>
+          <button id="saved-btn" type="button" class="btn-tool" aria-pressed="false" aria-label="Show downloaded songs only" title="Show downloaded songs only"><i data-icon="cloud-download" class="w-3.5 h-3.5 text-muted"></i><span class="hidden sm:inline">Downloaded</span></button>
         </div>
       </div>
 
-      <!-- Breadcrumbs: Current path row (Always in place) -->
-      <nav id="breadcrumbs" class="shrink-0 flex items-center flex-wrap gap-1 px-3 py-1 bg-almond-cream/30 dark:bg-[#15181f] border border-almond-cream dark:border-[#262c38] rounded-lg text-xs font-medium text-stone-brown dark:text-[#9aa4b2] transition-colors" aria-label="Breadcrumb">
-        <!-- Rendered dynamically -->
-      </nav>
+      <nav id="breadcrumbs" aria-label="Folder" class="no-scrollbar flex shrink-0 items-center gap-0.5 overflow-x-auto rounded-lg border border-line bg-subtle px-2 py-0.5 text-xs font-medium text-muted"></nav>
 
-      <!-- File List Card (Fills remaining height) -->
-      <div class="relative flex-1 flex flex-col min-h-0 bg-white dark:bg-[#15181f] border border-almond-cream dark:border-[#262c38] rounded-xl shadow-sm overflow-hidden transition-colors">
-        <!-- Pull to Refresh Floating Pill Indicator -->
-        <div id="pull-refresh-indicator" class="pointer-events-none absolute top-12 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/95 dark:bg-[#1c212c]/95 border border-almond-cream/80 dark:border-[#2f3747] shadow-lg opacity-0 -translate-y-12 select-none">
-          <i data-lucide="refresh-cw" id="pull-refresh-icon" class="w-3.5 h-3.5 text-stone-brown dark:text-[#c6ac8f] transition-transform"></i>
-          <span id="pull-refresh-text" class="text-[11px] font-semibold text-stone-brown dark:text-[#f3f4f6]">Pull to refresh</span>
-        </div>
-
-        <!-- Table Header: Column name row (Always in place) -->
-        <div class="shrink-0 grid grid-cols-12 px-3 py-2 sm:px-4 sm:py-2.5 bg-almond-cream/25 dark:bg-[#1a1e26] border-b border-almond-cream dark:border-[#262c38] text-[11px] font-bold uppercase tracking-wider text-stone-brown/70 dark:text-[#8b95a5] select-none">
-          <div id="col-sort-name" class="col-span-9 sm:col-span-8 md:col-span-8 flex items-center gap-1 cursor-pointer hover:text-jet-black dark:hover:text-[#f3f4f6] transition" title="Sort by Name">
-            <span>Name</span>
-            <span class="sort-indicator text-jet-black dark:text-[#c6ac8f]"></span>
-          </div>
-          <div id="col-sort-size" class="col-span-3 sm:col-span-4 md:col-span-4 flex items-center justify-end gap-1 cursor-pointer hover:text-jet-black dark:hover:text-[#f3f4f6] transition pr-1 sm:pr-2" title="Sort by Size">
-            <span class="hidden sm:inline">Type / Size</span>
-            <span class="sm:hidden">Actions</span>
-            <span class="sort-indicator text-jet-black dark:text-[#c6ac8f]"></span>
-          </div>
-          <div id="col-sort-date" class="hidden"></div>
-        </div>
-
-        <!-- Files Container: ONLY THIS SCROLLS -->
-        <div id="file-list" class="flex-1 overflow-y-auto divide-y divide-almond-cream/60 dark:divide-[#202530] min-h-0 pb-24 sm:pb-20">
-          <!-- Dynamically populated rows -->
-        </div>
-
-        <!-- Explorer State (Loading / Empty / Error) -->
-        <div id="explorer-state" class="flex-1 flex flex-col items-center justify-center p-8 text-center gap-3 overflow-y-auto min-h-0" style="display: none;">
-          <div id="state-icon" class="text-khaki-beige dark:text-[#c6ac8f]"></div>
-          <h3 id="state-title" class="text-base font-bold text-jet-black dark:text-[#f3f4f6]">Loading Vault</h3>
-          <p id="state-desc" class="text-xs text-stone-brown dark:text-[#9aa4b2] max-w-md">Fetching dataset files from Hugging Face...</p>
-          <button id="state-action-btn" class="mt-2 inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg bg-jet-black text-white hover:bg-black dark:bg-[#f3f4f6] dark:text-[#0e1116] dark:hover:bg-white transition hidden">Retry</button>
-        </div>
-      </div>
+      <section aria-label="Library" class="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-sm">
+        <div id="pull" aria-hidden="true" class="pointer-events-none absolute left-1/2 top-2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-line bg-raised px-3.5 py-1.5 text-[11px] font-semibold text-muted opacity-0 shadow-lg"><i data-icon="refresh-cw" class="w-3.5 h-3.5"></i><span></span></div>
+        <div id="library-notice" hidden role="status" class="flex shrink-0 items-center justify-between gap-3 border-b border-line bg-bad/10 px-4 py-2 text-xs text-bad"><span></span><button type="button" class="font-bold underline">Try again</button></div>
+        <div id="library-list" class="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-24" tabindex="-1"></div>
+        <div id="library-empty" hidden class="absolute inset-0 flex flex-col items-center justify-center gap-2 p-8 text-center"></div>
+      </section>
     </main>
 
-    <!-- Footer (Always in place, ultra-compact) -->
-    <footer id="app-footer" class="shrink-0 py-0.5 flex items-center justify-center gap-1.5 sm:gap-2 text-[10px] text-stone-brown/60 dark:text-[#758092] transition-colors select-none">
-      <span>Trove · Hugging Face Dataset Explorer</span>
-      <span>•</span>
-      <button id="footer-version" type="button" class="font-mono font-semibold text-stone-brown/80 dark:text-[#9aa4b2] hover:text-black dark:hover:text-white hover:underline transition cursor-pointer" title="Click to check for updates & clear cache">v41</button>
-      <span>•</span>
-      <span id="footer-status">Ready</span>
-    </footer>
+    <footer class="flex shrink-0 items-center justify-center gap-2 text-[10px] text-faint"><span id="footer-status" role="status">Ready</span><span aria-hidden="true">•</span><button id="version-btn" type="button" class="font-mono font-semibold hover:underline" title="Check for updates"></button></footer>
   </div>
 
-  <!-- Global Audio Element (for background playback & MediaSession) -->
-  <audio id="player-audio" preload="metadata" playsinline crossorigin="anonymous" class="hidden"></audio>
-
-  <!-- Persistent Floating Bottom Play Bar (Floating Island tightly hugging bottom edge) -->
-  <aside id="bottom-play-bar" class="fixed bottom-5 sm:bottom-3.5 inset-x-0 mx-auto w-[calc(100%-1.25rem)] sm:w-[calc(100%-2rem)] max-w-4xl bg-white/95 dark:bg-[#15181f]/95 backdrop-blur-md border border-almond-cream dark:border-[#2b3240] rounded-2xl shadow-[0_8px_30px_rgb(0,0,0,0.12)] dark:shadow-[0_8px_32px_rgba(0,0,0,0.6)] z-40 px-3 sm:px-4 md:px-5 py-2 sm:py-2.5 transition-all duration-300 translate-y-28 opacity-0 pointer-events-none" style="display: none;">
-    <div class="flex items-center justify-between gap-3 md:gap-5">
-      
-      <!-- Track & Mini Scrubber (Clicking expands the player) -->
-      <div id="bar-expand-trigger" class="flex items-center gap-3 min-w-0 flex-1 cursor-pointer select-none group" title="Click to expand player">
-        <!-- Thumbnail on the edge (Extracts embedded ID3 album art) -->
-        <div id="bar-thumbnail" class="w-11 h-11 rounded-lg bg-jet-black dark:bg-[#202532] text-almond-cream dark:text-[#c6ac8f] flex items-center justify-center shrink-0 shadow-sm relative overflow-hidden group-hover:scale-105 transition">
-          <img id="bar-thumb-img" class="w-full h-full object-contain hidden" alt="Album Art">
-          <i data-lucide="music" id="bar-type-icon" class="w-5 h-5"></i>
-          <!-- Mini Equalizer Wave Bars -->
-          <div id="bar-playing-indicator" class="absolute inset-0 bg-jet-black/60 dark:bg-black/60 flex items-center justify-center gap-0.5 hidden">
-            <span class="w-1 h-3 bg-almond-cream rounded-full animate-pulse"></span>
-            <span class="w-1 h-4 bg-almond-cream rounded-full animate-pulse delay-75"></span>
-            <span class="w-1 h-2 bg-almond-cream rounded-full animate-pulse delay-150"></span>
-          </div>
-        </div>
-
-        <!-- Track metadata & scrubber -->
-        <div class="flex flex-col min-w-0 flex-1">
-          <div class="flex items-center gap-2">
-            <span id="bar-track-title" class="text-sm font-semibold text-black dark:text-[#f3f4f6] truncate group-hover:text-jet-black dark:group-hover:text-white">No media playing</span>
-            <span id="bar-track-ext" class="px-1.5 py-0.2 rounded text-[10px] font-bold font-mono uppercase bg-almond-cream dark:bg-[#242a38] text-stone-brown dark:text-[#c6ac8f] hidden sm:inline-block">--</span>
-            <!-- Loading indicator in play bar -->
-            <span id="bar-loading-badge" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-khaki-beige/30 dark:bg-[#282e3b] text-stone-brown dark:text-[#c6ac8f] animate-pulse hidden">
-              <i data-lucide="loader-2" class="w-3 h-3 animate-spin"></i>
-              <span>Loading...</span>
-            </span>
-            <!-- Background Download Indicator in play bar -->
-            <span id="bar-download-badge" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-almond-cream/60 dark:bg-[#202532] text-stone-brown dark:text-[#c6ac8f] border border-almond-cream dark:border-[#2b3240] shrink-0 hidden" title="Downloading track in background">
-              <i data-lucide="download" class="w-3 h-3 shrink-0 text-stone-brown dark:text-[#c6ac8f]"></i>
-              <span id="bar-download-pct">0%</span>
-            </span>
-          </div>
-          
-          <!-- Scrubber and timestamps (Default playback) -->
-          <div id="bar-scrubber-group" class="flex items-center gap-2 mt-0.5">
-            <span id="bar-time-current" class="text-[11px] font-mono text-stone-brown/70 dark:text-[#8b95a5] shrink-0">0:00</span>
-            <div class="relative flex-1 flex items-center" onclick="event.stopPropagation();">
-              <div id="bar-time-bubble" class="absolute -top-6 left-0 -translate-x-1/2 pointer-events-none opacity-0 scale-75 transition-all duration-150 z-20 px-1.5 py-0.2 rounded-full bg-jet-black dark:bg-[#282f3e] text-white dark:text-[#f3f4f6] font-mono text-[10px] font-bold shadow-md">
-                0:00
-              </div>
-              <input 
-                type="range" 
-                id="bar-progress-slider" 
-                min="0" 
-                max="100" 
-                value="0" 
-                class="w-full h-1.5 bg-almond-cream dark:bg-[#2b3240] rounded-lg appearance-none cursor-pointer accent-jet-black dark:accent-[#c6ac8f] focus:outline-none"
-              >
-            </div>
-            <span id="bar-time-duration" class="text-[11px] font-mono text-stone-brown/70 dark:text-[#8b95a5] shrink-0">0:00</span>
-          </div>
-        </div>
+  <aside id="bar" hidden aria-label="Player" class="fixed inset-x-0 bottom-[max(1rem,env(safe-area-inset-bottom))] z-40 mx-auto w-[calc(100%-1.25rem)] max-w-4xl rounded-2xl border border-line bg-raised px-3 py-2 shadow-[0_8px_30px_rgb(0,0,0,0.16)] sm:px-4">
+    <div id="bar-content" class="flex items-center gap-2 sm:gap-4">
+      <button id="bar-open" type="button" class="relative flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-subtle text-muted" aria-label="Open player" title="Open player"><i data-icon="music" class="w-5 h-5"></i><img id="bar-cover" alt="" hidden class="absolute inset-0 h-full w-full object-cover"></button>
+      <div class="min-w-0 flex-1">
+        <div class="flex cursor-pointer items-baseline gap-2"><span id="bar-title" class="truncate text-sm font-semibold text-heading"></span><span id="bar-artist" class="hidden shrink truncate text-xs text-faint sm:inline"></span></div>
+        <div class="flex items-center gap-2 font-mono text-[11px] text-faint" data-no-swipe><span id="bar-time">0:00</span><input id="bar-seek" type="range" min="0" max="100" step="any" value="0" class="slider !h-4" aria-label="Position"><span id="bar-duration">0:00</span></div>
       </div>
-
-      <!-- Playback Controls -->
-      <div class="flex items-center gap-1 md:gap-2 shrink-0">
-        <button id="btn-prev" class="p-2 text-stone-brown dark:text-[#9aa4b2] hover:text-black dark:hover:text-white transition rounded-full hover:bg-almond-cream/40 dark:hover:bg-[#202532]" title="Previous Track (P)">
-          <i data-lucide="skip-back" class="w-4 h-4"></i>
-        </button>
-        
-        <button id="btn-play-pause" class="w-10 h-10 rounded-full bg-jet-black text-white hover:bg-black dark:bg-[#f3f4f6] dark:text-[#0e1116] dark:hover:bg-white flex items-center justify-center transition shadow-sm" title="Play/Pause (Space)">
-          <i data-lucide="play" id="play-pause-icon" class="w-4 h-4 ml-0.5"></i>
-        </button>
-        
-        <button id="btn-next" class="p-2 text-stone-brown dark:text-[#9aa4b2] hover:text-black dark:hover:text-white transition rounded-full hover:bg-almond-cream/40 dark:hover:bg-[#202532]" title="Next Track (N)">
-          <i data-lucide="skip-forward" class="w-4 h-4"></i>
-        </button>
-
-        <button id="bar-btn-favorite" class="p-2 text-stone-brown/60 dark:text-[#9aa4b2]/60 hover:text-rose-500 dark:hover:text-rose-400 transition rounded-full hover:bg-almond-cream/40 dark:hover:bg-[#202532]" title="Add to Liked Songs">
-          <i data-lucide="heart" class="w-4 h-4"></i>
-        </button>
-
-        <button id="btn-expand-player" class="p-2 text-stone-brown dark:text-[#9aa4b2] hover:text-black dark:hover:text-white transition rounded-full hover:bg-almond-cream/40 dark:hover:bg-[#202532] ml-1" title="Expand Player">
-          <i data-lucide="chevron-up" class="w-5 h-5"></i>
-        </button>
+      <div class="flex shrink-0 items-center">
+        <button id="bar-prev" type="button" class="btn-icon hidden xs:inline-flex" title="Previous song" aria-label="Previous song"><i data-icon="skip-back" class="w-4 h-4"></i></button>
+        <button id="bar-play" type="button" class="inline-flex h-10 w-10 items-center justify-center rounded-full bg-primary text-on-primary shadow-sm" title="Play" aria-label="Play"><i data-icon="play" class="w-4 h-4"></i></button>
+        <button id="bar-next" type="button" class="btn-icon" title="Next song" aria-label="Next song"><i data-icon="skip-forward" class="w-4 h-4"></i></button>
+        <button id="bar-like" type="button" class="btn-icon like hidden sm:inline-flex" title="Like" aria-label="Like" aria-pressed="false"><i data-icon="heart" class="w-4 h-4"></i></button>
+        <button id="bar-expand" type="button" class="btn-icon hidden sm:inline-flex" title="Open player" aria-label="Open player"><i data-icon="chevron-up" class="w-5 h-5"></i></button>
       </div>
-
     </div>
   </aside>
 
-  <!-- Fullscreen / Expanded Player Sheet -->
-  <div id="expanded-player" class="fixed inset-0 z-[100] bg-[#fbf9f6] dark:bg-[#0e1116] flex flex-col translate-y-full will-change-transform transition-colors duration-200" style="display: none;">
-    <!-- Top Header: Title on Left, Minimize on Right -->
-    <div class="max-w-4xl w-full mx-auto p-4 md:p-6 flex items-center justify-between">
-      <div class="flex flex-col min-w-0 pr-4">
-        <span class="text-[11px] font-bold uppercase tracking-wider text-stone-brown/60 dark:text-[#758092]">Now Playing</span>
-        <p id="expanded-subtitle" class="text-xs font-mono text-stone-brown dark:text-[#9aa4b2] truncate max-w-xs md:max-w-md">Trove Media Vault</p>
-      </div>
-      <div class="flex items-center gap-1.5 shrink-0">
-        <button id="btn-pip-toggle" class="p-2.5 rounded-full hover:bg-almond-cream/50 dark:hover:bg-[#202532] text-stone-brown dark:text-[#9aa4b2] hover:text-black dark:hover:text-white transition hidden" title="Picture-in-Picture">
-          <i data-lucide="picture-in-picture" class="w-5 h-5"></i>
-        </button>
-        <button id="btn-speed" class="px-2.5 py-1 rounded-md bg-almond-cream/40 dark:bg-[#1e222c] font-mono text-xs hover:bg-almond-cream dark:hover:bg-[#282e3b] transition font-semibold text-stone-brown dark:text-[#c6ac8f]" title="Playback Speed">1.0x</button>
-        <button id="btn-minimize-player" class="p-2.5 rounded-full hover:bg-almond-cream/50 dark:hover:bg-[#202532] text-stone-brown dark:text-[#9aa4b2] hover:text-black dark:hover:text-white transition ml-1" title="Minimize Player">
-          <i data-lucide="chevron-down" class="w-6 h-6"></i>
-        </button>
+  <dialog id="player" class="sheet sheet-full" aria-labelledby="player-title">
+    <div id="player-top" class="mx-auto flex w-full max-w-4xl shrink-0 items-center justify-between px-4 pb-2 pt-[max(1rem,env(safe-area-inset-top))]">
+      <div class="min-w-0"><p class="text-[11px] font-bold uppercase tracking-wider text-faint">Now playing</p><p id="player-source" class="truncate font-mono text-xs text-muted"></p></div>
+      <div class="flex shrink-0 items-center gap-1">
+        <button id="pip-btn" type="button" class="btn-icon" title="Picture in picture" aria-label="Picture in picture" hidden><i data-icon="picture-in-picture" class="w-5 h-5"></i></button>
+        <button id="rate-btn" type="button" class="min-h-[36px] rounded-lg bg-subtle px-2.5 font-mono text-xs font-semibold text-muted hover:bg-hover" title="Playback speed" aria-label="Playback speed">1x</button>
+        <button id="player-close" type="button" class="btn-icon" title="Close player" aria-label="Close player" data-close><i data-icon="chevron-down" class="w-6 h-6"></i></button>
       </div>
     </div>
-
-    <!-- Center Stage: Music Vinyl Visualizer OR Video Screen -->
-    <div class="flex-1 max-w-4xl w-full mx-auto px-3 sm:px-4 md:px-6 flex flex-col items-center justify-center min-h-0 overflow-hidden">
-      
-      <!-- Music Stage (When playing audio) - Cover Card OR Full-Height Scrollable Lyrics -->
-      <div id="stage-music" class="flex flex-col items-center justify-center text-center gap-2 sm:gap-2.5 max-w-xl w-full h-full min-h-0 py-1 px-1 sm:px-4">
-
-        <!-- Cover Art View (Visible by default) -->
-        <div id="expanded-cover-art" class="relative group flex items-center justify-center w-full max-w-full h-60 sm:h-76 max-h-[38vh] sm:max-h-[42vh] my-auto select-none">
-          <img id="expanded-cover-img" class="max-w-full max-h-full w-auto h-auto object-contain rounded-2xl shadow-2xl hidden select-none" alt="Album Art">
-          <div id="expanded-cover-fallback" class="w-52 h-52 sm:w-60 sm:h-60 rounded-2xl border border-almond-cream/40 dark:border-[#2b3240] bg-almond-cream/20 dark:bg-[#15181f] flex flex-col items-center justify-center text-stone-brown/60 dark:text-[#758092] gap-3 p-6 select-none shadow-xl">
-            <i data-lucide="music" id="expanded-cover-icon" class="w-14 h-14 sm:w-16 sm:h-16"></i>
-            <span class="text-xs font-mono font-medium">Audio Track</span>
-          </div>
-
-          <!-- Double-tap Rewind Ripple Overlay -->
-          <div id="cover-tap-rewind-indicator" class="pointer-events-none absolute inset-y-0 left-0 w-1/2 flex items-center justify-center bg-black/35 backdrop-blur-xs text-white opacity-0 transition-opacity duration-200 z-20 rounded-l-2xl">
-            <div class="flex flex-col items-center gap-1 scale-90 transition-transform duration-200">
-              <div class="w-12 h-12 rounded-full bg-white/20 backdrop-blur-md flex items-center justify-center shadow-lg">
-                <i data-lucide="rotate-ccw" class="w-6 h-6 text-white"></i>
-              </div>
-              <span class="text-xs font-mono font-bold tracking-wider">-10s</span>
-            </div>
-          </div>
-
-          <!-- Double-tap Fast-Forward Ripple Overlay -->
-          <div id="cover-tap-forward-indicator" class="pointer-events-none absolute inset-y-0 right-0 w-1/2 flex items-center justify-center bg-black/35 backdrop-blur-xs text-white opacity-0 transition-opacity duration-200 z-20 rounded-r-2xl">
-            <div class="flex flex-col items-center gap-1 scale-90 transition-transform duration-200">
-              <div class="w-12 h-12 rounded-full bg-white/20 backdrop-blur-md flex items-center justify-center shadow-lg">
-                <i data-lucide="rotate-cw" class="w-6 h-6 text-white"></i>
-              </div>
-              <span class="text-xs font-mono font-bold tracking-wider">+10s</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- Lyrics View (Expands to fill all remaining center height) -->
-        <div id="expanded-lyrics-container" class="relative w-full flex-1 min-h-0 flex flex-col items-center select-text overflow-hidden hidden">
-          <!-- Top Lyrics Controls Bar -->
-          <div class="w-full px-1 sm:px-2 pb-1.5 flex flex-wrap items-center justify-between gap-1.5 z-30 shrink-0 select-none">
-            <div class="flex items-center gap-1.5 min-w-0">
-              <!-- Single Engine Toggle Button: YouTube / Auto -->
-              <button id="btn-lyrics-engine-toggle" type="button" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-almond-cream/55 dark:bg-[#181c25] border border-almond-cream/90 dark:border-[#2b3240] text-[11px] font-semibold text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream dark:hover:bg-[#232836] transition cursor-pointer shadow-xs shrink-0" title="Switch Lyrics Mode (YouTube / Auto)">
-                <span id="lyrics-engine-label">YouTube</span>
-              </button>
-
-              <!-- Tick-Based Layers Dropdown (Shown when Romanized / Meaning layers exist) -->
-              <div id="lyrics-layers-dropdown-container" class="relative hidden shrink-0">
-                <button id="btn-lyrics-layers-menu" type="button" class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-almond-cream/55 dark:bg-[#181c25] border border-almond-cream/90 dark:border-[#2b3240] text-[11px] font-medium text-stone-brown dark:text-[#c6ac8f] hover:text-black dark:hover:text-white hover:bg-almond-cream dark:hover:bg-[#232836] transition cursor-pointer shadow-xs" title="Select Visible Lyrics Layers">
-                  <span>Layers</span>
-                  <i data-lucide="chevron-down" class="w-3 h-3"></i>
-                </button>
-                <div id="lyrics-layers-dropdown" class="hidden absolute left-0 top-full mt-1.5 w-44 bg-white dark:bg-[#191d26] border border-almond-cream dark:border-[#2b3240] rounded-xl shadow-xl z-50 py-1 text-left">
-                  <button type="button" class="lyrics-layer-option w-full px-3 py-1.5 text-xs text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#222734] flex items-center justify-between transition cursor-pointer" data-layer="orig">
-                    <span>Original</span>
-                    <i data-lucide="check" class="w-3.5 h-3.5 layer-check-icon text-jet-black dark:text-[#c6ac8f]"></i>
-                  </button>
-                  <button type="button" class="lyrics-layer-option w-full px-3 py-1.5 text-xs text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#222734] flex items-center justify-between transition cursor-pointer" data-layer="roman">
-                    <span>Romanized</span>
-                    <i data-lucide="check" class="w-3.5 h-3.5 layer-check-icon text-jet-black dark:text-[#c6ac8f]"></i>
-                  </button>
-                  <button type="button" class="lyrics-layer-option w-full px-3 py-1.5 text-xs text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#222734] flex items-center justify-between transition cursor-pointer" data-layer="meaning">
-                    <span>Meaning</span>
-                    <i data-lucide="check" class="w-3.5 h-3.5 layer-check-icon text-jet-black dark:text-[#c6ac8f]"></i>
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <div class="flex items-center gap-0.5 sm:gap-1 text-stone-brown/75 dark:text-[#8b95a5] shrink-0">
-              <!-- Simple -0.5s [offset] +0.5s Sync Offset Controls -->
-              <div id="lyrics-sync-adjust" class="hidden inline-flex items-center gap-0.5 mr-0.5 text-[11px] font-mono font-semibold">
-                <button id="btn-lyrics-offset-minus-half" type="button" class="px-1.5 py-0.5 rounded-md bg-almond-cream/45 dark:bg-[#181c25] border border-almond-cream/80 dark:border-[#2b3240] text-stone-brown dark:text-[#c6ac8f] hover:text-black dark:hover:text-white transition cursor-pointer" title="Advance lyrics by 0.5s">-0.5s</button>
-                <button id="btn-lyrics-offset-val" type="button" class="px-1.5 py-0.5 rounded-md bg-white/80 dark:bg-[#222734] border border-almond-cream/80 dark:border-[#2b3240] text-jet-black dark:text-[#f3f4f6] font-bold min-w-[42px] text-center hover:ring-1 hover:ring-jet-black/20 dark:hover:ring-[#c6ac8f]/40 transition cursor-pointer" title="Current sync offset (tap to reset to 0.0s)">0.0s</button>
-                <button id="btn-lyrics-offset-plus-half" type="button" class="px-1.5 py-0.5 rounded-md bg-almond-cream/45 dark:bg-[#181c25] border border-almond-cream/80 dark:border-[#2b3240] text-stone-brown dark:text-[#c6ac8f] hover:text-black dark:hover:text-white transition cursor-pointer" title="Delay lyrics by 0.5s">+0.5s</button>
-              </div>
-              <button id="btn-lyrics-tap-sync" type="button" class="hidden p-1.5 rounded-lg hover:text-black dark:hover:text-white hover:bg-almond-cream/40 dark:hover:bg-[#202532] transition cursor-pointer" title="Sync to current playing line">
-                <i data-lucide="crosshair" class="w-3.5 h-3.5"></i>
-              </button>
-              <button id="btn-copy-lyrics" type="button" class="p-1.5 rounded-lg hover:text-black dark:hover:text-white hover:bg-almond-cream/40 dark:hover:bg-[#202532] transition cursor-pointer" title="Copy Lyrics to Clipboard">
-                <i data-lucide="copy" class="w-3.5 h-3.5"></i>
-              </button>
-              <button id="btn-refresh-lyrics" type="button" class="p-1.5 rounded-lg hover:text-black dark:hover:text-white hover:bg-almond-cream/40 dark:hover:bg-[#202532] transition cursor-pointer" title="Refresh Lyrics">
-                <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
-              </button>
-            </div>
-          </div>
-
-          <!-- Scrollable Lyrics Body (Fills all remaining height) -->
-          <div id="lyrics-scroll-body" class="relative w-full flex-1 min-h-0 overflow-y-auto px-2 sm:px-4 py-3 text-center font-sans focus:outline-none no-scrollbar lyrics-fade-mask">
-            <!-- Loading State -->
-            <div id="lyrics-loading" class="h-full flex flex-col items-center justify-center gap-2.5 text-stone-brown/60 dark:text-[#8b95a5] py-8">
-              <i data-lucide="loader-2" class="w-6 h-6 animate-spin text-stone-brown dark:text-[#c6ac8f]"></i>
-              <span id="lyrics-loading-label" class="text-xs font-mono">Fetching lyrics...</span>
-            </div>
-
-            <!-- Empty / Error State -->
-            <div id="lyrics-empty" class="h-full flex flex-col items-center justify-center gap-2 text-stone-brown/60 dark:text-[#8b95a5] py-8 hidden">
-              <i data-lucide="file-question" class="w-7 h-7 text-stone-brown/40 dark:text-[#525d70]"></i>
-              <p id="lyrics-empty-message" class="text-xs font-medium max-w-xs">Lyrics not available for this track.</p>
-              <div class="flex items-center gap-2 mt-1">
-                <button id="btn-retry-lyrics" type="button" class="px-3 py-1 rounded-lg text-xs font-semibold bg-jet-black text-white dark:bg-[#f3f4f6] dark:text-[#0e1116] transition shadow-xs cursor-pointer">Retry</button>
-                <button id="btn-lyrics-open-settings" type="button" class="px-3 py-1 rounded-lg text-xs font-semibold border border-khaki-beige dark:border-[#353c4d] text-stone-brown dark:text-[#c6ac8f] hover:bg-almond-cream/40 dark:hover:bg-[#202532] transition cursor-pointer hidden">Settings</button>
-              </div>
-            </div>
-
-            <!-- Lyrics Content (Plain or Synced Multi-Layer Lines) -->
-            <div id="lyrics-content" class="py-3 px-1 sm:px-2 text-sm sm:text-base leading-relaxed text-black/90 dark:text-[#f3f4f6] font-medium hidden select-text">
-            </div>
-          </div>
-        </div>
-        
-        <div class="w-full px-3 shrink-0">
-          <h2 id="expanded-track-title" class="text-lg sm:text-xl md:text-2xl font-bold text-black dark:text-[#f3f4f6] truncate">--</h2>
-          <p id="expanded-track-meta" class="text-xs font-mono text-stone-brown/70 dark:text-[#9aa4b2] mt-0.5">--</p>
-        </div>
-
-        <!-- Single Cover / Lyrics Toggle Button (Lower edge of center block, above progress bar) -->
-        <div id="player-tab-switcher" class="shrink-0 pt-0.5 pb-1 select-none">
-          <button id="btn-toggle-cover-lyrics" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-almond-cream/50 dark:bg-[#181c25] border border-almond-cream/90 dark:border-[#282e3b] text-xs font-semibold text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream dark:hover:bg-[#232836] transition shadow-xs cursor-pointer" title="Switch between Cover and Lyrics">
-            <span id="btn-toggle-cover-lyrics-icon" class="inline-flex items-center"><i data-lucide="disc" class="w-3.5 h-3.5 text-stone-brown dark:text-[#c6ac8f]"></i></span>
-            <span id="btn-toggle-cover-lyrics-label">Cover</span>
-          </button>
-        </div>
+    <div id="stage" class="mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col items-center justify-center gap-3 px-4 text-center">
+      <div id="cover-stage" class="relative flex min-h-0 w-full flex-1 select-none items-center justify-center">
+        <div class="relative flex aspect-square max-h-full w-[min(72vw,42vh)] items-center justify-center overflow-hidden rounded-2xl border border-line bg-subtle text-faint shadow-2xl"><i data-icon="music" class="h-16 w-16"></i><img id="player-cover" alt="" hidden class="absolute inset-0 h-full w-full object-cover" draggable="false"></div>
+        <span id="skip-hint" aria-hidden="true" class="pointer-events-none absolute rounded-full bg-black/60 px-4 py-2 font-mono text-sm font-bold text-white opacity-0"></span>
       </div>
-
-      <!-- Video Stage (When playing video) -->
-      <div id="stage-video" class="w-full h-full max-h-[70vh] flex flex-col items-center justify-center bg-black rounded-2xl overflow-hidden shadow-2xl relative hidden">
-        <video id="player-video" class="w-full h-full object-contain" playsinline preload="metadata" crossorigin="anonymous"></video>
-        <div id="video-loading-overlay" class="absolute inset-0 bg-black/60 flex items-center justify-center hidden">
-          <i data-lucide="loader-2" class="w-10 h-10 text-white animate-spin"></i>
-        </div>
-      </div>
-
-    </div>
-
-    <!-- Bottom Controls Area -->
-    <div class="max-w-2xl w-full mx-auto px-4 pb-5 pt-1 sm:pb-7 md:pb-8 flex flex-col gap-3 sm:gap-4">
-      <!-- Scrubber & Download Progress Container -->
-      <div class="relative flex flex-col gap-1.5" id="expanded-progress-container">
-        <!-- Normal Scrubber Group -->
-        <div id="expanded-scrubber-group" class="relative flex flex-col">
-          <!-- Repeat A-B & Utility Row (Favorite Left, Repeat A-B Center, Sleep Timer Right) -->
-          <div class="flex items-center justify-between mb-3 sm:mb-4 px-1 select-none">
-            <!-- Favorite Track Button -->
-            <button id="btn-expanded-favorite" type="button" class="flex items-center justify-center w-8 h-8 rounded-full border border-almond-cream/80 dark:border-[#2b3240] bg-white/70 dark:bg-[#1a1e27] hover:bg-almond-cream/40 dark:hover:bg-[#222734] transition text-stone-brown/60 dark:text-[#9aa4b2]/60 hover:text-rose-500 dark:hover:text-rose-400 select-none shadow-sm cursor-pointer shrink-0" title="Add to Liked Songs">
-              <i data-lucide="heart" class="w-4 h-4"></i>
-            </button>
-
-            <!-- Repeat A-B Flow Pill Button -->
-            <div id="repeat-ab-container" class="flex items-center gap-1.5 select-none">
-              <button 
-                id="btn-repeat-ab" 
-                type="button" 
-                class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-mono font-semibold transition-all border border-almond-cream/80 dark:border-[#2b3240] bg-white/70 dark:bg-[#1a1e27] text-stone-brown/80 dark:text-[#9aa4b2] hover:text-black dark:hover:text-white hover:border-jet-black/30 dark:hover:border-[#c6ac8f]/40 shadow-sm cursor-pointer"
-                title="Repeat A-B: Click to loop a section (Hotkeys: [ to set A, ] to set B, \ to clear)"
-              >
-                <i data-lucide="repeat" class="w-3.5 h-3.5"></i>
-                <span id="repeat-ab-label">A-B</span>
-              </button>
-              <button 
-                id="btn-repeat-ab-clear" 
-                type="button" 
-                class="hidden p-1 rounded-full hover:bg-almond-cream dark:hover:bg-[#252a36] text-stone-brown/60 dark:text-[#8b95a5] hover:text-red-500 transition cursor-pointer"
-                title="Clear Repeat A-B"
-              >
-                <i data-lucide="x" class="w-3.5 h-3.5"></i>
-              </button>
-            </div>
-
-            <!-- Sleep Timer Wrapper & Menu -->
-            <div class="relative shrink-0" id="sleep-timer-wrapper">
-              <button id="btn-sleep-timer" type="button" class="flex items-center justify-center w-8 h-8 rounded-full border border-almond-cream/80 dark:border-[#2b3240] bg-white/70 dark:bg-[#1a1e27] hover:bg-almond-cream/40 dark:hover:bg-[#222734] transition text-stone-brown dark:text-[#c6ac8f] select-none shadow-sm cursor-pointer" title="Sleep Timer">
-                <i data-lucide="moon" class="w-4 h-4"></i>
-                <span id="sleep-timer-badge" class="font-mono text-[9px] hidden">Off</span>
-              </button>
-              <div id="sleep-timer-menu" class="absolute bottom-full mb-2.5 right-0 w-44 bg-white dark:bg-[#191d26] border border-almond-cream dark:border-[#2b3240] rounded-2xl shadow-[0_12px_32px_rgba(0,0,0,0.28)] p-2 flex flex-col gap-1 z-50 hidden select-none animate-in fade-in slide-in-from-bottom-2">
-                <div class="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-stone-brown/60 dark:text-[#758092]">Sleep Timer</div>
-                <button type="button" class="sleep-timer-opt w-full px-2.5 py-1.5 text-xs text-left rounded-lg text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#222734] transition flex items-center justify-between" data-minutes="0">
-                  <span>Off</span>
-                  <i data-lucide="check" class="w-3.5 h-3.5 check-icon"></i>
-                </button>
-                <button type="button" class="sleep-timer-opt w-full px-2.5 py-1.5 text-xs text-left rounded-lg text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#222734] transition flex items-center justify-between" data-minutes="15">
-                  <span>15 Minutes</span>
-                  <i data-lucide="check" class="w-3.5 h-3.5 check-icon hidden"></i>
-                </button>
-                <button type="button" class="sleep-timer-opt w-full px-2.5 py-1.5 text-xs text-left rounded-lg text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#222734] transition flex items-center justify-between" data-minutes="30">
-                  <span>30 Minutes</span>
-                  <i data-lucide="check" class="w-3.5 h-3.5 check-icon hidden"></i>
-                </button>
-                <button type="button" class="sleep-timer-opt w-full px-2.5 py-1.5 text-xs text-left rounded-lg text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#222734] transition flex items-center justify-between" data-minutes="45">
-                  <span>45 Minutes</span>
-                  <i data-lucide="check" class="w-3.5 h-3.5 check-icon hidden"></i>
-                </button>
-                <button type="button" class="sleep-timer-opt w-full px-2.5 py-1.5 text-xs text-left rounded-lg text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#222734] transition flex items-center justify-between" data-minutes="60">
-                  <span>60 Minutes</span>
-                  <i data-lucide="check" class="w-3.5 h-3.5 check-icon hidden"></i>
-                </button>
-                <button type="button" class="sleep-timer-opt w-full px-2.5 py-1.5 text-xs text-left rounded-lg text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#222734] transition flex items-center justify-between" data-minutes="track">
-                  <span>End of Track</span>
-                  <i data-lucide="check" class="w-3.5 h-3.5 check-icon hidden"></i>
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <!-- Slider Track Wrapper -->
-          <div class="relative w-full flex items-center">
-            <!-- Time Bubble tooltip directly above the slider -->
-            <div id="expanded-time-bubble" class="absolute -top-7 left-0 -translate-x-1/2 pointer-events-none opacity-0 scale-75 transition-all duration-150 z-20 px-2 py-0.5 rounded-full bg-jet-black dark:bg-[#282f3e] text-white dark:text-[#f3f4f6] font-mono text-[11px] font-bold shadow-md flex items-center justify-center">
-              0:00
-            </div>
-
-            <!-- Repeat A-B Highlight Band -->
-            <div id="expanded-ab-highlight" class="absolute h-2 rounded-lg bg-emerald-500/40 dark:bg-[#c6ac8f]/50 border-x border-emerald-600 dark:border-[#c6ac8f] pointer-events-none z-10 hidden transition-all duration-75"></div>
-            <!-- Repeat Point A Marker -->
-            <div id="expanded-ab-marker-a" class="absolute w-2 h-4 -top-1 bg-amber-600 dark:bg-amber-400 rounded-sm shadow-md pointer-events-none z-20 hidden -translate-x-1/2 flex items-center justify-center text-[8px] font-bold text-white select-none">A</div>
-            <!-- Repeat Point B Marker -->
-            <div id="expanded-ab-marker-b" class="absolute w-2 h-4 -top-1 bg-emerald-600 dark:bg-emerald-400 rounded-sm shadow-md pointer-events-none z-20 hidden -translate-x-1/2 flex items-center justify-center text-[8px] font-bold text-white select-none">B</div>
-
-            <input 
-              type="range" 
-              id="expanded-progress-slider" 
-              min="0" 
-              max="100" 
-              value="0" 
-              class="w-full h-2 bg-almond-cream dark:bg-[#2b3240] rounded-lg appearance-none cursor-pointer accent-jet-black dark:accent-[#c6ac8f] focus:outline-none"
-            >
-          </div>
-
-          <div class="flex items-center justify-between text-xs font-mono text-stone-brown/70 dark:text-[#8b95a5] mt-1.5">
-            <span id="expanded-time-current">0:00</span>
-            <!-- Background Download Indicator in expanded player -->
-            <span id="expanded-download-badge" class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-almond-cream/70 dark:bg-[#202532] text-stone-brown dark:text-[#c6ac8f] border border-almond-cream dark:border-[#2b3240] shrink-0 hidden" title="Downloading track in background">
-              <i data-lucide="download" class="w-3.5 h-3.5 shrink-0 text-stone-brown dark:text-[#c6ac8f]"></i>
-              <span id="expanded-download-pct">0%</span>
-            </span>
-            <span id="expanded-time-duration">0:00</span>
-          </div>
-        </div>
-      </div>
-
-      <!-- Controls Buttons Row (Shifted upward with compact vertical profile) -->
-      <div class="flex items-center justify-between gap-2 px-2 my-0.5">
-        <!-- Shuffle -->
-        <button id="btn-shuffle" class="p-2.5 rounded-full text-stone-brown/50 dark:text-[#6b7688] hover:text-black dark:hover:text-white transition" title="Shuffle Off">
-          <i data-lucide="shuffle" class="w-5 h-5"></i>
-        </button>
-
-        <!-- Previous Track -->
-        <button id="btn-expanded-prev" class="p-3 rounded-full text-stone-brown dark:text-[#9aa4b2] hover:text-black dark:hover:text-white transition hover:bg-almond-cream/40 dark:hover:bg-[#202532]" title="Previous (P)">
-          <i data-lucide="skip-back" class="w-6 h-6"></i>
-        </button>
-
-        <!-- Master Play / Pause Button -->
-        <button id="btn-expanded-play" class="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-jet-black text-white hover:bg-black dark:bg-[#f3f4f6] dark:text-[#0e1116] dark:hover:bg-white flex items-center justify-center transition shadow-lg shrink-0" title="Play/Pause (Space)">
-          <i data-lucide="play" id="expanded-play-icon" class="w-6 h-6 sm:w-7 sm:h-7 ml-0.5"></i>
-        </button>
-
-        <!-- Next Track -->
-        <button id="btn-expanded-next" class="p-3 rounded-full text-stone-brown dark:text-[#9aa4b2] hover:text-black dark:hover:text-white transition hover:bg-almond-cream/40 dark:hover:bg-[#202532]" title="Next (N)">
-          <i data-lucide="skip-forward" class="w-6 h-6"></i>
-        </button>
-
-        <!-- Repeat Mode -->
-        <button id="btn-repeat" class="p-2.5 rounded-full text-stone-brown/50 dark:text-[#6b7688] hover:text-black dark:hover:text-white transition" title="Repeat Mode: Off">
-          <i data-lucide="repeat" class="w-5 h-5"></i>
-        </button>
-      </div>
-
-      <!-- Bottom Audio Volume & Utility Row (Generous vertical space with Queue, EQ and Volume Pill) -->
-      <div class="flex items-center justify-between text-xs text-stone-brown dark:text-[#9aa4b2] pt-2.5 sm:pt-3 border-t border-almond-cream/60 dark:border-[#252a36]">
-        <!-- Queue Counter (Clickable Trigger for Queue & Playlists Drawer) -->
-        <button id="btn-queue-toggle" type="button" class="flex items-center gap-1.5 font-mono text-xs text-stone-brown/70 dark:text-[#8b95a5] hover:text-black dark:hover:text-white transition px-2 sm:px-2.5 py-1.5 rounded-xl border border-almond-cream/60 dark:border-[#282e3b] bg-white/50 dark:bg-[#1a1e26] hover:bg-almond-cream/40 dark:hover:bg-[#222734] cursor-pointer select-none shrink-0" title="View Queue & Playlists">
-          <i data-lucide="list-music" class="w-3.5 h-3.5 text-stone-brown/60 dark:text-[#8b95a5]"></i>
-          <span id="active-queue-counter" class="hidden sm:inline">1 / 1 in queue</span>
-        </button>
-
-        <!-- Right Utilities: Add to Playlist, Related Tracks, EQ Button & Vertical Volume Pill -->
-        <div class="flex items-center gap-1.5 sm:gap-2">
-          <!-- Add Current Track to Playlist Button -->
-          <button id="btn-player-add-playlist" type="button" class="flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2 min-h-[36px] min-w-[68px] sm:min-w-[76px] rounded-xl border border-almond-cream/80 dark:border-[#2b3240] bg-white/80 dark:bg-[#1a1e26] hover:bg-almond-cream/40 dark:hover:bg-[#222734] transition text-stone-brown dark:text-[#c6ac8f] text-xs font-semibold select-none shadow-sm cursor-pointer" title="Add Track to Playlist or Queue">
-            <i data-lucide="bookmark-plus" class="w-3.5 h-3.5 text-stone-brown dark:text-[#c6ac8f]"></i>
-            <span>Save</span>
-          </button>
-
-          <!-- Related Recommendations Trigger Button -->
-          <button id="btn-related-toggle" type="button" class="flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2 min-h-[36px] min-w-[76px] sm:min-w-[84px] rounded-xl border border-almond-cream/80 dark:border-[#2b3240] bg-white/80 dark:bg-[#1a1e26] hover:bg-almond-cream/40 dark:hover:bg-[#222734] transition text-stone-brown dark:text-[#c6ac8f] text-xs font-semibold select-none shadow-sm cursor-pointer" title="Related Recommendations">
-            <i data-lucide="sparkles" class="w-3.5 h-3.5 text-stone-brown dark:text-[#c6ac8f]"></i>
-            <span>Related</span>
-          </button>
-
-          <!-- Equalizer Bottom Sheet Trigger Button -->
-          <button id="btn-eq-toggle" type="button" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-almond-cream/80 dark:border-[#2b3240] bg-white/80 dark:bg-[#1a1e26] hover:bg-almond-cream/40 dark:hover:bg-[#222734] transition text-stone-brown dark:text-[#c6ac8f] text-xs font-semibold select-none shadow-sm" title="Audio Equalizer">
-            <i data-lucide="sliders" class="w-3.5 h-3.5 text-stone-brown dark:text-[#c6ac8f]"></i>
-            <span class="hidden xs:inline">EQ</span>
-            <span id="eq-badge" class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-almond-cream/60 dark:bg-[#252a36] text-stone-brown dark:text-[#c6ac8f]">Flat</span>
-          </button>
-
-          <!-- Volume Pill & Vertical Popover -->
-          <div class="relative" id="volume-wrapper">
-            <!-- Closed Position Pill: shows volume icon + percentage -->
-            <button id="btn-volume-pill" type="button" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-almond-cream/80 dark:border-[#2b3240] bg-white/80 dark:bg-[#1a1e26] hover:bg-almond-cream/40 dark:hover:bg-[#222734] transition text-stone-brown dark:text-[#c6ac8f] text-xs font-semibold select-none shadow-sm" title="Adjust Volume">
-              <i data-lucide="volume-2" id="volume-icon" class="w-3.5 h-3.5 text-stone-brown dark:text-[#c6ac8f]"></i>
-              <span id="volume-percentage-label" class="font-mono text-xs">100%</span>
-            </button>
-
-            <!-- Vertical Volume Popover -->
-            <div id="volume-popover" class="absolute bottom-full mb-2.5 right-0 bg-white dark:bg-[#191d26] border border-almond-cream dark:border-[#2b3240] rounded-2xl shadow-[0_12px_32px_rgba(0,0,0,0.28)] p-3.5 flex flex-col items-center gap-2.5 z-50 hidden select-none animate-in fade-in slide-in-from-bottom-2">
-              <span id="volume-popover-pct" class="text-xs font-mono font-bold text-jet-black dark:text-[#f3f4f6]">100%</span>
-              <div class="h-28 flex items-center justify-center py-1">
-                <input 
-                  type="range" 
-                  id="volume-slider" 
-                  min="0" 
-                  max="1" 
-                  step="0.01" 
-                  value="1" 
-                  class="vertical-slider h-24 w-2 cursor-pointer accent-jet-black dark:accent-[#c6ac8f]"
-                >
-              </div>
-              <button type="button" id="btn-mute" class="p-1.5 rounded-lg hover:bg-almond-cream/50 dark:hover:bg-[#252a36] text-stone-brown dark:text-[#9aa4b2] hover:text-black dark:hover:text-white transition" title="Toggle Mute">
-                <i data-lucide="volume-2" id="popover-mute-icon" class="w-4 h-4"></i>
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Equalizer Bottom Sheet Drawer (Native Web Audio API DSP) -->
-  <div id="eq-bottom-sheet" class="fixed inset-0 bg-jet-black/50 dark:bg-black/70 backdrop-blur-sm z-[115] flex flex-col justify-end p-0 sm:p-4 select-none" style="display: none;">
-    <!-- Backdrop Click to dismiss -->
-    <div id="eq-backdrop" class="absolute inset-0"></div>
-
-    <!-- Sheet Container (Spacious, elegant mixing console sizing) -->
-    <div class="relative w-full max-w-xl sm:max-w-2xl md:max-w-3xl mx-auto bg-white dark:bg-[#15181f] border-t sm:border border-almond-cream dark:border-[#2b3240] rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh] sm:max-h-[85vh] animate-in slide-in-from-bottom duration-200">
-      
-      <!-- Drag Handle (Mobile) -->
-      <div class="pt-3 pb-1.5 flex justify-center sm:hidden">
-        <div class="w-12 h-1.5 rounded-full bg-stone-brown/20 dark:bg-white/20"></div>
-      </div>
-
-      <!-- Sheet Header -->
-      <div class="px-5 sm:px-7 py-3.5 sm:py-4 border-b border-almond-cream dark:border-[#262c38] flex items-center justify-between">
-        <div class="flex items-center gap-3">
-          <div class="w-9 h-9 rounded-xl bg-almond-cream/50 dark:bg-[#222734] text-stone-brown dark:text-[#c6ac8f] flex items-center justify-center shrink-0 shadow-sm">
-            <i data-lucide="sliders" class="w-4 h-4 sm:w-5 sm:h-5"></i>
-          </div>
-          <div>
-            <div class="flex items-center gap-2">
-              <h3 class="text-sm sm:text-base font-bold text-black dark:text-[#f3f4f6]">Audio Equalizer & 3D Stage</h3>
-              <span id="eq-active-preset-tag" class="px-2 py-0.5 rounded-md text-xs font-mono font-semibold bg-almond-cream/60 dark:bg-[#242a38] text-stone-brown dark:text-[#c6ac8f]">Flat</span>
-            </div>
-            <p class="text-[11px] sm:text-xs font-mono text-stone-brown/70 dark:text-[#9aa4b2]">8-band hardware-accelerated DSP • Spatializer</p>
-          </div>
-        </div>
-
-        <div class="flex items-center gap-2.5">
-          <!-- Toggle EQ Enabled / Bypass -->
-          <button type="button" id="btn-eq-bypass" class="px-3 py-1.5 rounded-xl text-xs font-semibold font-mono border transition flex items-center gap-1.5 bg-emerald-500/15 border-emerald-500/30 text-emerald-900 dark:text-emerald-300 shadow-sm" title="Toggle EQ Bypass">
-            <span class="w-2 h-2 rounded-full bg-emerald-500" id="eq-bypass-dot"></span>
-            <span id="eq-bypass-label">ON</span>
-          </button>
-
-          <!-- Close Sheet Button -->
-          <button type="button" id="btn-close-eq" class="p-2 rounded-xl text-stone-brown dark:text-[#9aa4b2] hover:bg-almond-cream/50 dark:hover:bg-[#202532] hover:text-black dark:hover:text-white transition" title="Close Equalizer">
-            <i data-lucide="x" class="w-4 h-4 sm:w-5 sm:h-5"></i>
-          </button>
-        </div>
-      </div>
-
-      <!-- Presets Scroll Row -->
-      <div class="px-4 sm:px-7 py-3 border-b border-almond-cream/60 dark:border-[#222734] bg-almond-cream/15 dark:bg-[#1a1e26] overflow-x-auto flex items-center gap-2 no-scrollbar">
-        <span class="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-stone-brown/60 dark:text-[#758092] mr-1 shrink-0">Presets</span>
-        <button type="button" class="eq-preset-btn px-3 py-1.5 rounded-xl text-xs sm:text-sm font-medium shrink-0 transition bg-jet-black text-white dark:bg-[#f3f4f6] dark:text-[#0e1116] shadow-sm" data-preset="flat">Flat</button>
-        <button type="button" class="eq-preset-btn px-3 py-1.5 rounded-xl text-xs sm:text-sm font-medium shrink-0 transition bg-white dark:bg-[#222734] border border-almond-cream dark:border-[#353c4d] text-stone-brown dark:text-[#c6ac8f] hover:bg-almond-cream/40" data-preset="bass">Bass Boost</button>
-        <button type="button" class="eq-preset-btn px-3 py-1.5 rounded-xl text-xs sm:text-sm font-medium shrink-0 transition bg-white dark:bg-[#222734] border border-almond-cream dark:border-[#353c4d] text-stone-brown dark:text-[#c6ac8f] hover:bg-almond-cream/40" data-preset="vocal">Vocal</button>
-        <button type="button" class="eq-preset-btn px-3 py-1.5 rounded-xl text-xs sm:text-sm font-medium shrink-0 transition bg-white dark:bg-[#222734] border border-almond-cream dark:border-[#353c4d] text-stone-brown dark:text-[#c6ac8f] hover:bg-almond-cream/40" data-preset="rock">Rock</button>
-        <button type="button" class="eq-preset-btn px-3 py-1.5 rounded-xl text-xs sm:text-sm font-medium shrink-0 transition bg-white dark:bg-[#222734] border border-almond-cream dark:border-[#353c4d] text-stone-brown dark:text-[#c6ac8f] hover:bg-almond-cream/40" data-preset="electronic">Electronic</button>
-        <button type="button" class="eq-preset-btn px-3 py-1.5 rounded-xl text-xs sm:text-sm font-medium shrink-0 transition bg-white dark:bg-[#222734] border border-almond-cream dark:border-[#353c4d] text-stone-brown dark:text-[#c6ac8f] hover:bg-almond-cream/40" data-preset="acoustic">Acoustic</button>
-        <button type="button" class="eq-preset-btn px-3 py-1.5 rounded-xl text-xs sm:text-sm font-medium shrink-0 transition bg-white dark:bg-[#222734] border border-almond-cream dark:border-[#353c4d] text-stone-brown dark:text-[#c6ac8f] hover:bg-almond-cream/40" data-preset="treble">Treble</button>
-        <button type="button" class="eq-preset-btn px-3 py-1.5 rounded-xl text-xs sm:text-sm font-medium shrink-0 transition bg-white dark:bg-[#222734] border border-almond-cream dark:border-[#353c4d] text-stone-brown dark:text-[#c6ac8f] hover:bg-almond-cream/40" data-preset="custom">Custom</button>
-      </div>
-
-      <!-- Spatial Virtualizer & Acoustic Room Stage (Spacious, well-proportioned layout) -->
-      <div class="px-5 sm:px-7 py-3 sm:py-3.5 border-b border-almond-cream/60 dark:border-[#222734] bg-almond-cream/10 dark:bg-[#13161c] flex flex-col gap-2.5">
-        <div class="flex items-center justify-between gap-3 sm:gap-4 flex-wrap">
-          
-          <!-- 3D Spatial Virtualizer (Stereo Widener) -->
-          <div class="flex-1 min-w-[220px] flex items-center gap-3 bg-white/90 dark:bg-[#1a1e26] border border-almond-cream/80 dark:border-[#2b3240] rounded-xl px-3.5 py-2 shadow-sm">
-            <div class="flex items-center gap-1.5 shrink-0">
-              <i data-lucide="sparkles" class="w-4 h-4 text-stone-brown dark:text-[#c6ac8f]"></i>
-              <span class="text-xs sm:text-sm font-semibold text-jet-black dark:text-[#f3f4f6]">3D Spatial</span>
-            </div>
-            <input 
-              type="range" 
-              id="spatial-widener-slider" 
-              min="0" 
-              max="100" 
-              value="0" 
-              class="flex-1 h-2 bg-almond-cream dark:bg-[#2b3240] rounded-lg appearance-none cursor-pointer accent-jet-black dark:accent-[#c6ac8f]"
-            >
-            <span id="spatial-widener-val" class="font-mono text-xs font-bold text-stone-brown dark:text-[#c6ac8f] w-9 text-right">0%</span>
-          </div>
-
-          <!-- Virtual Acoustic Room Environment -->
-          <div class="flex items-center gap-1.5 shrink-0 bg-white/90 dark:bg-[#1a1e26] border border-almond-cream/80 dark:border-[#2b3240] rounded-xl px-2.5 py-1.5 shadow-sm">
-            <span class="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-stone-brown/60 dark:text-[#758092] px-1">Room</span>
-            <button type="button" class="eq-room-btn px-2.5 py-1 rounded-lg text-xs font-mono font-medium transition bg-jet-black text-white dark:bg-[#f3f4f6] dark:text-[#0e1116] shadow-sm" data-room="off">Off</button>
-            <button type="button" class="eq-room-btn px-2.5 py-1 rounded-lg text-xs font-mono font-medium transition text-stone-brown dark:text-[#9aa4b2] hover:text-black dark:hover:text-white" data-room="studio">Studio</button>
-            <button type="button" class="eq-room-btn px-2.5 py-1 rounded-lg text-xs font-mono font-medium transition text-stone-brown dark:text-[#9aa4b2] hover:text-black dark:hover:text-white" data-room="hall">Hall</button>
-          </div>
-
-        </div>
-      </div>
-
-      <!-- 8-Band Slider Stage (Spacious height, smooth tactile sliders) -->
-      <div class="px-4 sm:px-7 py-5 sm:py-7 flex items-center justify-between gap-1.5 sm:gap-3 md:gap-4 overflow-x-auto no-scrollbar">
-        <!-- Range guide markers (+12dB, 0dB, -12dB) -->
-        <div class="h-44 sm:h-52 flex flex-col justify-between text-[10px] sm:text-xs font-mono text-stone-brown/50 dark:text-[#6a7585] py-1 shrink-0 select-none pr-1">
-          <span>+12</span>
-          <span>0</span>
-          <span>-12</span>
-        </div>
-
-        <!-- Band 0: 32Hz -->
-        <div class="flex-1 flex flex-col items-center gap-2 sm:gap-2.5 min-w-[38px] sm:min-w-[48px]">
-          <span class="eq-band-val font-mono text-[10px] sm:text-xs font-bold text-jet-black dark:text-[#c6ac8f]" id="eq-val-0">0dB</span>
-          <div class="h-44 sm:h-52 flex items-center justify-center">
-            <input type="range" class="eq-band-slider vertical-slider h-40 sm:h-48 w-2.5 sm:w-3 cursor-pointer accent-jet-black dark:accent-[#c6ac8f]" data-band="0" min="-12" max="12" step="0.5" value="0">
-          </div>
-          <div class="text-center">
-            <div class="font-mono text-xs sm:text-sm font-bold text-black dark:text-[#f3f4f6]">32</div>
-            <div class="text-[9px] sm:text-[10px] font-mono uppercase font-semibold text-stone-brown/60 dark:text-[#758092]">Sub</div>
-          </div>
-        </div>
-
-        <!-- Band 1: 64Hz -->
-        <div class="flex-1 flex flex-col items-center gap-2 sm:gap-2.5 min-w-[38px] sm:min-w-[48px]">
-          <span class="eq-band-val font-mono text-[10px] sm:text-xs font-bold text-jet-black dark:text-[#c6ac8f]" id="eq-val-1">0dB</span>
-          <div class="h-44 sm:h-52 flex items-center justify-center">
-            <input type="range" class="eq-band-slider vertical-slider h-40 sm:h-48 w-2.5 sm:w-3 cursor-pointer accent-jet-black dark:accent-[#c6ac8f]" data-band="1" min="-12" max="12" step="0.5" value="0">
-          </div>
-          <div class="text-center">
-            <div class="font-mono text-xs sm:text-sm font-bold text-black dark:text-[#f3f4f6]">64</div>
-            <div class="text-[9px] sm:text-[10px] font-mono uppercase font-semibold text-stone-brown/60 dark:text-[#758092]">Bass</div>
-          </div>
-        </div>
-
-        <!-- Band 2: 125Hz -->
-        <div class="flex-1 flex flex-col items-center gap-2 sm:gap-2.5 min-w-[38px] sm:min-w-[48px]">
-          <span class="eq-band-val font-mono text-[10px] sm:text-xs font-bold text-jet-black dark:text-[#c6ac8f]" id="eq-val-2">0dB</span>
-          <div class="h-44 sm:h-52 flex items-center justify-center">
-            <input type="range" class="eq-band-slider vertical-slider h-40 sm:h-48 w-2.5 sm:w-3 cursor-pointer accent-jet-black dark:accent-[#c6ac8f]" data-band="2" min="-12" max="12" step="0.5" value="0">
-          </div>
-          <div class="text-center">
-            <div class="font-mono text-xs sm:text-sm font-bold text-black dark:text-[#f3f4f6]">125</div>
-            <div class="text-[9px] sm:text-[10px] font-mono uppercase font-semibold text-stone-brown/60 dark:text-[#758092]">Low</div>
-          </div>
-        </div>
-
-        <!-- Band 3: 250Hz -->
-        <div class="flex-1 flex flex-col items-center gap-2 sm:gap-2.5 min-w-[38px] sm:min-w-[48px]">
-          <span class="eq-band-val font-mono text-[10px] sm:text-xs font-bold text-jet-black dark:text-[#c6ac8f]" id="eq-val-3">0dB</span>
-          <div class="h-44 sm:h-52 flex items-center justify-center">
-            <input type="range" class="eq-band-slider vertical-slider h-40 sm:h-48 w-2.5 sm:w-3 cursor-pointer accent-jet-black dark:accent-[#c6ac8f]" data-band="3" min="-12" max="12" step="0.5" value="0">
-          </div>
-          <div class="text-center">
-            <div class="font-mono text-xs sm:text-sm font-bold text-black dark:text-[#f3f4f6]">250</div>
-            <div class="text-[9px] sm:text-[10px] font-mono uppercase font-semibold text-stone-brown/60 dark:text-[#758092]">Warm</div>
-          </div>
-        </div>
-
-        <!-- Band 4: 500Hz -->
-        <div class="flex-1 flex flex-col items-center gap-2 sm:gap-2.5 min-w-[38px] sm:min-w-[48px]">
-          <span class="eq-band-val font-mono text-[10px] sm:text-xs font-bold text-jet-black dark:text-[#c6ac8f]" id="eq-val-4">0dB</span>
-          <div class="h-44 sm:h-52 flex items-center justify-center">
-            <input type="range" class="eq-band-slider vertical-slider h-40 sm:h-48 w-2.5 sm:w-3 cursor-pointer accent-jet-black dark:accent-[#c6ac8f]" data-band="4" min="-12" max="12" step="0.5" value="0">
-          </div>
-          <div class="text-center">
-            <div class="font-mono text-xs sm:text-sm font-bold text-black dark:text-[#f3f4f6]">500</div>
-            <div class="text-[9px] sm:text-[10px] font-mono uppercase font-semibold text-stone-brown/60 dark:text-[#758092]">Mid</div>
-          </div>
-        </div>
-
-        <!-- Band 5: 1kHz -->
-        <div class="flex-1 flex flex-col items-center gap-2 sm:gap-2.5 min-w-[38px] sm:min-w-[48px]">
-          <span class="eq-band-val font-mono text-[10px] sm:text-xs font-bold text-jet-black dark:text-[#c6ac8f]" id="eq-val-5">0dB</span>
-          <div class="h-44 sm:h-52 flex items-center justify-center">
-            <input type="range" class="eq-band-slider vertical-slider h-40 sm:h-48 w-2.5 sm:w-3 cursor-pointer accent-jet-black dark:accent-[#c6ac8f]" data-band="5" min="-12" max="12" step="0.5" value="0">
-          </div>
-          <div class="text-center">
-            <div class="font-mono text-xs sm:text-sm font-bold text-black dark:text-[#f3f4f6]">1k</div>
-            <div class="text-[9px] sm:text-[10px] font-mono uppercase font-semibold text-stone-brown/60 dark:text-[#758092]">Voice</div>
-          </div>
-        </div>
-
-        <!-- Band 6: 4kHz -->
-        <div class="flex-1 flex flex-col items-center gap-2 sm:gap-2.5 min-w-[38px] sm:min-w-[48px]">
-          <span class="eq-band-val font-mono text-[10px] sm:text-xs font-bold text-jet-black dark:text-[#c6ac8f]" id="eq-val-6">0dB</span>
-          <div class="h-44 sm:h-52 flex items-center justify-center">
-            <input type="range" class="eq-band-slider vertical-slider h-40 sm:h-48 w-2.5 sm:w-3 cursor-pointer accent-jet-black dark:accent-[#c6ac8f]" data-band="6" min="-12" max="12" step="0.5" value="0">
-          </div>
-          <div class="text-center">
-            <div class="font-mono text-xs sm:text-sm font-bold text-black dark:text-[#f3f4f6]">4k</div>
-            <div class="text-[9px] sm:text-[10px] font-mono uppercase font-semibold text-stone-brown/60 dark:text-[#758092]">Clear</div>
-          </div>
-        </div>
-
-        <!-- Band 7: 16kHz -->
-        <div class="flex-1 flex flex-col items-center gap-2 sm:gap-2.5 min-w-[38px] sm:min-w-[48px]">
-          <span class="eq-band-val font-mono text-[10px] sm:text-xs font-bold text-jet-black dark:text-[#c6ac8f]" id="eq-val-7">0dB</span>
-          <div class="h-44 sm:h-52 flex items-center justify-center">
-            <input type="range" class="eq-band-slider vertical-slider h-40 sm:h-48 w-2.5 sm:w-3 cursor-pointer accent-jet-black dark:accent-[#c6ac8f]" data-band="7" min="-12" max="12" step="0.5" value="0">
-          </div>
-          <div class="text-center">
-            <div class="font-mono text-xs sm:text-sm font-bold text-black dark:text-[#f3f4f6]">16k</div>
-            <div class="text-[9px] sm:text-[10px] font-mono uppercase font-semibold text-stone-brown/60 dark:text-[#758092]">Air</div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Footer Action -->
-      <div class="px-5 sm:px-7 py-3.5 sm:py-4 border-t border-almond-cream dark:border-[#262c38] bg-almond-cream/10 dark:bg-[#1a1e26] flex items-center justify-between text-xs">
-        <button type="button" id="btn-reset-eq" class="px-3.5 py-1.5 font-semibold rounded-xl bg-white dark:bg-[#202532] border border-khaki-beige dark:border-[#353c4d] text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#282e3b] transition shadow-sm">
-          Reset to Flat
-        </button>
-        <span class="text-[11px] sm:text-xs font-mono text-stone-brown/60 dark:text-[#758092]" id="eq-cache-status">Persistent Cache Ready</span>
-      </div>
-
-    </div>
-  </div>
-
-  <!-- Related Recommendations Bottom Sheet Drawer (Powered by Cloudflare Worker) -->
-  <div id="related-bottom-sheet" class="fixed inset-0 bg-jet-black/60 dark:bg-black/80 backdrop-blur-sm z-[130] flex flex-col justify-end p-0 sm:p-4 select-none" style="display: none;">
-    <!-- Backdrop Click to dismiss -->
-    <div id="related-backdrop" class="absolute inset-0"></div>
-
-    <!-- Sheet Container -->
-    <div id="related-sheet-container" class="relative w-full max-w-xl sm:max-w-2xl md:max-w-3xl mx-auto bg-white dark:bg-[#15181f] border-t sm:border border-almond-cream dark:border-[#2b3240] rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh] sm:max-h-[85vh] animate-in slide-in-from-bottom duration-200">
-      
-      <!-- Drag Handle (Mobile) -->
-      <div class="pt-3 pb-1.5 flex justify-center sm:hidden shrink-0">
-        <div class="w-12 h-1.5 rounded-full bg-stone-brown/20 dark:bg-white/20"></div>
-      </div>
-
-      <!-- Sheet Header -->
-      <div class="px-4 sm:px-6 py-3 sm:py-3.5 border-b border-almond-cream dark:border-[#262c38] flex items-center justify-between gap-2 shrink-0">
-        <div class="flex items-center gap-2.5 min-w-0">
-          <div class="w-8 h-8 rounded-xl bg-almond-cream/50 dark:bg-[#222734] text-stone-brown dark:text-[#c6ac8f] flex items-center justify-center shrink-0 shadow-sm">
-            <i data-lucide="sparkles" class="w-4 h-4"></i>
-          </div>
-          <div class="min-w-0">
-            <div class="flex items-center gap-2">
-              <h3 class="text-sm sm:text-base font-bold text-black dark:text-[#f3f4f6] truncate">Related Tracks</h3>
-              <span id="related-count-badge" class="px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold bg-almond-cream/60 dark:bg-[#242a38] text-stone-brown dark:text-[#c6ac8f] shrink-0">0 found</span>
-            </div>
-            <p id="related-source-title" class="text-[11px] font-mono text-stone-brown/70 dark:text-[#9aa4b2] truncate">Based on current track</p>
-          </div>
-        </div>
-
-        <div class="flex items-center gap-1 sm:gap-1.5 shrink-0">
-          <!-- Refresh Recommendations -->
-          <button type="button" id="btn-related-refresh" class="p-2 rounded-xl text-stone-brown dark:text-[#9aa4b2] hover:text-black dark:hover:text-white hover:bg-almond-cream/40 dark:hover:bg-[#202532] transition cursor-pointer" title="Refresh Recommendations">
-            <i data-lucide="rotate-cw" class="w-4 h-4"></i>
-          </button>
-
-          <!-- Settings (Config Worker URL/Token) -->
-          <button type="button" id="btn-related-settings" class="p-2 rounded-xl text-stone-brown dark:text-[#9aa4b2] hover:text-black dark:hover:text-white hover:bg-almond-cream/40 dark:hover:bg-[#202532] transition cursor-pointer" title="Configure Worker Endpoint">
-            <i data-lucide="settings" class="w-4 h-4"></i>
-          </button>
-
-          <!-- Close Sheet Button -->
-          <button type="button" id="btn-close-related" class="p-2 rounded-xl text-stone-brown dark:text-[#9aa4b2] hover:text-black dark:hover:text-white hover:bg-almond-cream/40 dark:hover:bg-[#202532] transition cursor-pointer" title="Close Drawer">
-            <i data-lucide="x" class="w-4 h-4 sm:w-5 sm:h-5"></i>
-          </button>
-        </div>
-      </div>
-
-      <!-- Multi-select Toolbar (shows when items are available) -->
-      <div id="related-toolbar" class="px-4 sm:px-6 py-2 bg-almond-cream/20 dark:bg-[#181c25] border-b border-almond-cream dark:border-[#262c38] flex items-center justify-between text-xs gap-2 select-none shrink-0">
-        <div class="flex items-center gap-2.5 min-w-0" id="related-toolbar-left">
-          <label class="flex items-center gap-2 cursor-pointer select-none">
-            <input type="checkbox" id="related-select-all" class="rounded border-khaki-beige dark:border-[#353c4d] text-jet-black dark:text-[#c6ac8f] focus:ring-0">
-            <span class="font-medium text-stone-brown dark:text-[#9aa4b2]" id="related-select-all-label">Select All</span>
-          </label>
-          <span id="related-selected-summary" class="font-mono text-[11px] text-stone-brown/70 dark:text-[#758092]">0 selected</span>
-        </div>
-
-        <!-- Segmented Tab Switcher (Visible when playlists are present) -->
-        <div id="related-view-tabs" class="flex items-center gap-0.5 bg-almond-cream/60 dark:bg-[#12151c] p-0.5 rounded-lg border border-almond-cream/80 dark:border-[#262c38] text-[11px] font-semibold shrink-0 hidden">
-          <button type="button" id="tab-recs-tracks" class="px-2.5 py-1 rounded-md transition shadow-xs bg-white dark:bg-[#202532] text-jet-black dark:text-[#f3f4f6] cursor-pointer">
-            Tracks
-          </button>
-          <button type="button" id="tab-recs-playlists" class="px-2.5 py-1 rounded-md transition text-stone-brown/70 dark:text-[#9aa4b2] hover:text-black dark:hover:text-white cursor-pointer">
-            Playlists
-          </button>
-        </div>
-      </div>
-
-      <!-- Scrollable Tracks List -->
-      <div id="related-list-container" class="flex-1 overflow-y-auto min-h-[220px] max-h-[58vh] divide-y divide-almond-cream/60 dark:divide-[#222734] p-2 sm:p-3">
-        <!-- Dynamic Recommendation Items Injected Here -->
-      </div>
-
-      <!-- Loading State Overlay / Placeholder -->
-      <div id="related-loading-state" class="py-14 flex flex-col items-center justify-center gap-3 text-center hidden">
-        <i data-lucide="loader-2" class="w-7 h-7 text-stone-brown dark:text-[#c6ac8f] animate-spin"></i>
-        <div class="text-xs font-semibold text-black dark:text-[#f3f4f6]">Finding related music...</div>
-        <div class="text-[11px] font-mono text-stone-brown/60 dark:text-[#758092]">Analyzing YouTube stream via Cloudflare Worker</div>
-      </div>
-
-      <!-- Empty / Error State -->
-      <div id="related-empty-state" class="py-12 px-6 flex flex-col items-center justify-center gap-2 text-center hidden">
-        <div class="w-10 h-10 rounded-full bg-almond-cream/40 dark:bg-[#202532] text-stone-brown/60 dark:text-[#758092] flex items-center justify-center">
-          <i data-lucide="music-2" class="w-5 h-5"></i>
-        </div>
-        <p id="related-empty-text" class="text-xs font-semibold text-black dark:text-[#f3f4f6]">No recommendations available</p>
-        <p id="related-empty-subtext" class="text-[11px] text-stone-brown/70 dark:text-[#9aa4b2] max-w-sm">Make sure the current track has YouTube metadata or provide a valid Worker URL.</p>
-        <button type="button" id="btn-empty-open-settings" class="mt-2 inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-xl bg-jet-black text-white dark:bg-[#f3f4f6] dark:text-[#0e1116] transition shadow-sm hidden">
-          <i data-lucide="settings" class="w-3.5 h-3.5"></i>
-          <span>Configure in Settings</span>
-        </button>
-      </div>
-
-      <!-- Footer Action Bar -->
-      <div class="px-5 sm:px-7 py-3 border-t border-almond-cream dark:border-[#262c38] bg-almond-cream/10 dark:bg-[#1a1e26] flex items-center justify-between text-xs">
-        <span class="text-[11px] font-mono text-stone-brown/60 dark:text-[#758092]" id="related-footer-status">Ready</span>
-        <button 
-          type="button" 
-          id="btn-download-selected" 
-          disabled
-          class="inline-flex items-center gap-1.5 px-4 py-2 font-semibold rounded-xl bg-jet-black text-white hover:bg-black dark:bg-[#f3f4f6] dark:text-[#0e1116] dark:hover:bg-white transition shadow-sm opacity-50 cursor-not-allowed disabled:pointer-events-none"
-        >
-          <i data-lucide="download" class="w-3.5 h-3.5"></i>
-          <span id="btn-download-selected-label">Download Selected</span>
-        </button>
-      </div>
-
-    </div>
-  </div>
-
-  <!-- Custom Playlists & Queue Bottom Sheet Drawer (Powered by Cloudflare D1) -->
-  <div id="playlists-bottom-sheet" class="fixed inset-0 bg-jet-black/50 dark:bg-black/70 backdrop-blur-sm z-[115] flex flex-col justify-end p-0 sm:p-4 select-none" style="display: none;">
-    <!-- Backdrop Click to dismiss -->
-    <div id="playlists-backdrop" class="absolute inset-0"></div>
-
-    <!-- Sheet Container -->
-    <div id="playlists-sheet-container" class="relative w-full max-w-xl sm:max-w-2xl md:max-w-3xl mx-auto bg-white dark:bg-[#15181f] border-t sm:border border-almond-cream dark:border-[#2b3240] rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh] sm:max-h-[85vh] animate-in slide-in-from-bottom duration-200">
-      
-      <!-- Drag Handle (Mobile) -->
-      <div class="pt-3 pb-1.5 flex justify-center sm:hidden">
-        <div class="w-12 h-1.5 rounded-full bg-stone-brown/20 dark:bg-white/20"></div>
-      </div>
-
-      <!-- Sheet Header -->
-      <div class="px-5 sm:px-7 py-3.5 sm:py-4 border-b border-almond-cream dark:border-[#262c38] flex items-center justify-between">
-        <div class="flex items-center gap-3 min-w-0">
-          <div class="w-9 h-9 rounded-xl bg-almond-cream/50 dark:bg-[#222734] text-stone-brown dark:text-[#c6ac8f] flex items-center justify-center shrink-0 shadow-sm">
-            <i data-lucide="list-music" class="w-4 h-4 sm:w-5 sm:h-5"></i>
-          </div>
-          <div class="min-w-0">
-            <div class="flex items-center gap-2">
-              <h3 class="text-sm sm:text-base font-bold text-black dark:text-[#f3f4f6]">Music Queue & Playlists</h3>
-              <span id="playlists-sync-badge" class="px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-emerald-500/10 text-emerald-800 dark:text-emerald-300">D1 Ready</span>
-            </div>
-            <p class="text-[11px] sm:text-xs font-mono text-stone-brown/70 dark:text-[#9aa4b2] truncate">Persistent cross-device playlists & active playback queue</p>
-          </div>
-        </div>
-
-        <button type="button" id="btn-close-playlists" class="p-2 rounded-xl text-stone-brown dark:text-[#9aa4b2] hover:text-black dark:hover:text-white hover:bg-almond-cream/40 dark:hover:bg-[#202532] transition" title="Close">
-          <i data-lucide="x" class="w-4 h-4 sm:w-5 sm:h-5"></i>
-        </button>
-      </div>
-
-      <!-- Tab Switcher: [Up Next (Queue)] | [Playlists] -->
-      <div class="px-5 sm:px-7 pt-3 pb-2 flex items-center justify-between border-b border-almond-cream/40 dark:border-[#242a38] bg-almond-cream/10 dark:bg-[#13161c]">
-        <div class="inline-flex items-center p-1 bg-almond-cream/40 dark:bg-[#1c212c] rounded-xl border border-almond-cream/80 dark:border-[#2d3444] text-xs font-medium">
-          <button id="tab-btn-queue" type="button" class="px-3 py-1 rounded-lg text-xs font-semibold transition bg-white dark:bg-[#282f3e] text-jet-black dark:text-[#f3f4f6] shadow-xs flex items-center gap-1.5">
-            <i data-lucide="play-circle" class="w-3.5 h-3.5"></i>
-            <span>Up Next</span>
-            <span id="queue-count-pill" class="ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-mono bg-almond-cream/60 dark:bg-[#1a1e27]">0</span>
-          </button>
-          <button id="tab-btn-playlists" type="button" class="px-3 py-1 rounded-lg text-xs font-medium transition text-stone-brown dark:text-[#9aa4b2] hover:text-black dark:hover:text-white flex items-center gap-1.5">
-            <i data-lucide="folder-heart" class="w-3.5 h-3.5"></i>
-            <span>Playlists</span>
-            <span id="playlists-count-pill" class="ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-mono bg-almond-cream/60 dark:bg-[#1a1e27]">0</span>
-          </button>
-        </div>
-
-        <!-- Right Quick Actions -->
-        <div id="queue-actions-bar" class="flex items-center gap-1.5">
-          <button id="btn-save-queue-as-playlist" type="button" class="px-2.5 py-1 text-xs font-medium rounded-lg text-stone-brown dark:text-[#c6ac8f] hover:bg-almond-cream/40 dark:hover:bg-[#202532] transition flex items-center gap-1" title="Save current queue as a playlist">
-            <i data-lucide="bookmark-plus" class="w-3.5 h-3.5"></i>
-            <span class="hidden sm:inline">Save Queue</span>
-          </button>
-          <button id="btn-clear-queue" type="button" class="px-2.5 py-1 text-xs font-medium rounded-lg text-red-600/80 dark:text-red-400 hover:bg-red-500/10 transition flex items-center gap-1" title="Clear queue">
-            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
-            <span class="hidden sm:inline">Clear</span>
-          </button>
-        </div>
-
-        <div id="playlists-actions-bar" class="flex items-center gap-1.5 hidden">
-          <button id="btn-backup-playlists-hf" type="button" class="px-2.5 py-1 text-xs font-medium rounded-lg text-stone-brown dark:text-[#c6ac8f] hover:bg-almond-cream/40 dark:hover:bg-[#202532] transition flex items-center gap-1" title="Sync playlists & liked songs to Hugging Face dataset">
-            <i data-lucide="cloud-upload" class="w-3.5 h-3.5"></i>
-            <span class="hidden sm:inline">Sync to HF</span>
-          </button>
-          <button id="btn-restore-playlists-hf" type="button" class="px-2.5 py-1 text-xs font-medium rounded-lg text-stone-brown dark:text-[#c6ac8f] hover:bg-almond-cream/40 dark:hover:bg-[#202532] transition flex items-center gap-1" title="Restore playlists & liked songs from Hugging Face">
-            <i data-lucide="cloud-download" class="w-3.5 h-3.5"></i>
-            <span class="hidden sm:inline">Restore</span>
-          </button>
-          <button id="btn-new-playlist" type="button" class="px-3 py-1 text-xs font-semibold rounded-lg bg-jet-black text-white dark:bg-[#f3f4f6] dark:text-[#0e1116] transition shadow-xs flex items-center gap-1">
-            <i data-lucide="plus" class="w-3.5 h-3.5"></i>
-            <span>New Playlist</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- Tab Content 1: Up Next (Queue) -->
-      <div id="tab-pane-queue" class="flex-1 overflow-y-auto p-4 sm:p-6 flex flex-col gap-2 min-h-[300px]">
-        <div id="queue-list" class="flex flex-col gap-1.5"></div>
-        <div id="queue-empty" class="py-12 flex flex-col items-center justify-center text-center gap-2 text-stone-brown/60 dark:text-[#8b95a5] hidden">
-          <i data-lucide="list-music" class="w-10 h-10 text-stone-brown/40 dark:text-[#525d70]"></i>
-          <p class="text-sm font-semibold">Queue is empty</p>
-          <p class="text-xs">Add songs from your vault or play a playlist.</p>
-        </div>
-      </div>
-
-      <!-- Tab Content 2: My Playlists -->
-      <div id="tab-pane-playlists" class="flex-1 overflow-y-auto p-4 sm:p-6 flex flex-col gap-4 min-h-[300px] hidden">
-        <div id="playlists-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
-        <div id="playlists-empty" class="py-12 flex flex-col items-center justify-center text-center gap-2 text-stone-brown/60 dark:text-[#8b95a5] hidden">
-          <i data-lucide="folder-plus" class="w-10 h-10 text-stone-brown/40 dark:text-[#525d70]"></i>
-          <p class="text-sm font-semibold">No custom playlists yet</p>
-          <p class="text-xs">Create your first playlist or save your current playback queue.</p>
-          <button id="btn-create-first-playlist" type="button" class="mt-2 px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-jet-black text-white dark:bg-[#f3f4f6] dark:text-[#0e1116] transition shadow-sm">
-            Create Playlist
-          </button>
-        </div>
-      </div>
-
-      <!-- Playlist Details Subview (When a playlist card is clicked) -->
-      <div id="playlist-detail-view" class="absolute inset-0 bg-white dark:bg-[#15181f] z-20 flex flex-col hidden animate-in slide-in-from-right duration-150">
-        <div class="px-5 sm:px-7 py-3.5 border-b border-almond-cream dark:border-[#262c38] flex items-center justify-between">
-          <div class="flex items-center gap-2.5 min-w-0">
-            <button id="btn-back-to-playlists" type="button" class="p-1.5 rounded-lg text-stone-brown dark:text-[#9aa4b2] hover:bg-almond-cream/40 dark:hover:bg-[#202532] transition">
-              <i data-lucide="arrow-left" class="w-4 h-4"></i>
-            </button>
-            <div class="min-w-0">
-              <h4 id="detail-playlist-title" class="text-sm sm:text-base font-bold text-black dark:text-[#f3f4f6] truncate">Playlist Name</h4>
-              <p id="detail-playlist-meta" class="text-xs font-mono text-stone-brown/70 dark:text-[#9aa4b2]">0 tracks</p>
-            </div>
-          </div>
+      <video id="video" hidden playsinline class="min-h-0 w-full flex-1 rounded-2xl bg-black object-contain"></video>
+      <div id="lyrics-stage" hidden class="flex min-h-0 w-full max-w-2xl flex-1 flex-col">
+        <div class="flex shrink-0 flex-wrap items-center justify-between gap-1.5 pb-1">
           <div class="flex items-center gap-1.5">
-            <button id="btn-import-to-playlist" type="button" class="px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-almond-cream/50 dark:bg-[#202532] text-jet-black dark:text-[#f3f4f6] border border-khaki-beige/60 dark:border-[#353c4d] hover:bg-almond-cream dark:hover:bg-[#2a3140] transition shadow-xs flex items-center gap-1.5" title="Import songs into this playlist">
-              <i data-lucide="download-cloud" class="w-3.5 h-3.5 text-stone-brown dark:text-[#c6ac8f]"></i>
-              <span class="hidden sm:inline">Import</span>
-            </button>
-            <button id="btn-play-all-playlist" type="button" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-jet-black text-white dark:bg-[#f3f4f6] dark:text-[#0e1116] transition shadow-xs flex items-center gap-1.5">
-              <i data-lucide="play" class="w-3.5 h-3.5"></i>
-              <span>Play All</span>
-            </button>
-            <button id="btn-delete-playlist" type="button" class="p-1.5 rounded-lg text-red-500 hover:bg-red-500/10 transition" title="Delete playlist">
-              <i data-lucide="trash" class="w-4 h-4"></i>
-            </button>
+            <div class="tabs !p-0.5" role="group" aria-label="Lyrics source"><button type="button" class="tab" data-engine="standard">YouTube</button><button type="button" class="tab" data-engine="gemini">AI</button></div>
+            <button id="layers-btn" type="button" hidden class="btn min-h-[34px] px-2.5">Layers</button>
+            <div id="layers-menu" popover class="menu"><button type="button" class="menu-item" role="menuitemcheckbox" data-layer="lyricsOriginal"><span>Original</span><i data-icon="check" class="check"></i></button><button type="button" class="menu-item" role="menuitemcheckbox" data-layer="lyricsRoman"><span>Romanised</span><i data-icon="check" class="check"></i></button><button type="button" class="menu-item" role="menuitemcheckbox" data-layer="lyricsMeaning"><span>Meaning</span><i data-icon="check" class="check"></i></button></div>
+          </div>
+          <div class="flex items-center">
+            <div id="lyrics-sync" hidden class="mr-1 flex items-center gap-0.5 font-mono text-[11px] font-semibold text-muted"><button type="button" data-offset="-0.5" class="min-h-[32px] rounded-md bg-subtle px-2" title="Show lyrics later" aria-label="Show lyrics half a second later">−</button><button id="offset-reset" type="button" class="min-h-[32px] min-w-[46px] rounded-md px-1" title="Timing. Press to reset">0.0s</button><button type="button" data-offset="0.5" class="min-h-[32px] rounded-md bg-subtle px-2" title="Show lyrics earlier" aria-label="Show lyrics half a second earlier">+</button><button id="tap-sync" type="button" class="btn-icon h-8 w-8" title="Tap the line you hear to fix the timing" aria-label="Tap the line you hear to fix the timing" aria-pressed="false"><i data-icon="crosshair" class="w-4 h-4"></i></button></div>
+            <button id="lyrics-copy" type="button" class="btn-icon h-8 w-8" title="Copy lyrics" aria-label="Copy lyrics"><i data-icon="copy" class="w-4 h-4"></i></button><button id="lyrics-refresh" type="button" class="btn-icon h-8 w-8" title="Search again" aria-label="Search again"><i data-icon="refresh-cw" class="w-4 h-4"></i></button>
           </div>
         </div>
-
-        <div id="detail-track-list" class="flex-1 overflow-y-auto p-4 sm:p-6 flex flex-col gap-1.5"></div>
+        <div id="lyrics" class="no-scrollbar fade-y relative min-h-0 flex-1 overflow-y-auto overscroll-contain py-[18vh]" data-no-swipe></div>
       </div>
-
+      <div class="w-full shrink-0"><h2 id="player-title" class="truncate text-lg font-bold text-heading sm:text-2xl"></h2><p id="player-artist" class="truncate text-sm text-muted"></p></div>
+      <button id="lyrics-btn" type="button" aria-pressed="false" class="btn min-h-[32px] rounded-full py-1"><i data-icon="mic-vocal" class="w-3.5 h-3.5"></i><span>Lyrics</span></button>
     </div>
-  </div>
-
-  <!-- Track Context Bottom Action Sheet (Triggered by Long-Press / Haptic Touch) -->
-  <div id="track-context-sheet" class="fixed inset-0 bg-black/40 dark:bg-black/70 backdrop-blur-sm z-[125] flex flex-col justify-end transition-opacity duration-200 opacity-0 pointer-events-none" style="display: none;">
-    <div id="track-context-backdrop" class="absolute inset-0"></div>
-    <div id="track-context-panel" class="relative w-full max-w-md mx-auto bg-white dark:bg-[#15181f] rounded-t-2xl sm:rounded-2xl sm:mb-6 border border-almond-cream dark:border-[#2b3240] shadow-2xl p-4 sm:p-5 flex flex-col gap-3 translate-y-full transition-transform duration-250 will-change-transform select-none">
-      <!-- Handle -->
-      <div class="w-10 h-1 rounded-full bg-stone-brown/20 dark:bg-white/20 mx-auto sm:hidden mb-1"></div>
-      
-      <!-- Track Header Preview -->
-      <div class="flex items-center gap-3 pb-3 border-b border-almond-cream/60 dark:border-[#252a36]">
-        <div id="context-sheet-icon" class="w-10 h-10 rounded-xl bg-almond-cream/60 dark:bg-[#202532] text-stone-brown dark:text-[#c6ac8f] flex items-center justify-center shrink-0 shadow-xs">
-          <i data-lucide="music" class="w-5 h-5"></i>
-        </div>
-        <div class="flex flex-col min-w-0 flex-1">
-          <h4 id="context-sheet-title" class="text-sm font-bold text-black dark:text-[#f3f4f6] truncate">Track Title</h4>
-          <p id="context-sheet-meta" class="text-xs font-mono text-stone-brown/70 dark:text-[#8b95a5] truncate">Category • Size</p>
-        </div>
-        <button id="context-sheet-close-btn" type="button" class="p-1.5 text-stone-brown/60 hover:text-black dark:text-[#8b95a5] dark:hover:text-white rounded-lg">
-          <i data-lucide="x" class="w-4 h-4"></i>
-        </button>
+    <div class="mx-auto flex w-full max-w-2xl shrink-0 flex-col gap-2 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-2 sm:gap-3 sm:pb-6">
+      <div class="flex items-center justify-between">
+        <button id="player-like" type="button" class="btn-icon like" title="Like" aria-label="Like" aria-pressed="false"><i data-icon="heart" class="w-5 h-5"></i></button>
+        <button id="loop-btn" type="button" class="btn min-h-[34px] rounded-full font-mono" aria-pressed="false" title="Repeat a part of the song ([ start, ] end, \ clear)"><i data-icon="repeat" class="w-3.5 h-3.5"></i><span>A-B</span></button>
+        <button id="sleep-btn" type="button" class="btn-icon w-auto min-w-[2.5rem] gap-1 px-2 font-mono text-xs" title="Sleep timer" aria-label="Sleep timer"><i data-icon="moon" class="w-5 h-5"></i><span id="sleep-label"></span></button>
+        <div id="sleep-menu" popover role="menu" class="menu"><div class="menu-title">Sleep timer</div><button type="button" class="menu-item" role="menuitemradio" data-sleep="0"><span>Off</span><i data-icon="check" class="check"></i></button><button type="button" class="menu-item" role="menuitemradio" data-sleep="15"><span>15 minutes</span><i data-icon="check" class="check"></i></button><button type="button" class="menu-item" role="menuitemradio" data-sleep="30"><span>30 minutes</span><i data-icon="check" class="check"></i></button><button type="button" class="menu-item" role="menuitemradio" data-sleep="45"><span>45 minutes</span><i data-icon="check" class="check"></i></button><button type="button" class="menu-item" role="menuitemradio" data-sleep="60"><span>60 minutes</span><i data-icon="check" class="check"></i></button><button type="button" class="menu-item" role="menuitemradio" data-sleep="track"><span>End of song</span><i data-icon="check" class="check"></i></button></div>
       </div>
-
-      <!-- Action Items -->
-      <div class="flex flex-col gap-1 text-sm font-medium">
-        <button id="ctx-btn-play" type="button" class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#202532] transition text-left cursor-pointer">
-          <i data-lucide="play" class="w-4 h-4 text-emerald-600 dark:text-emerald-400"></i>
-          <span>Play Now</span>
-        </button>
-        <button id="ctx-btn-play-next" type="button" class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#202532] transition text-left cursor-pointer">
-          <i data-lucide="list-video" class="w-4 h-4 text-blue-600 dark:text-blue-400"></i>
-          <span>Play Next</span>
-        </button>
-        <button id="ctx-btn-add-queue" type="button" class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#202532] transition text-left cursor-pointer">
-          <i data-lucide="list-plus" class="w-4 h-4 text-stone-brown dark:text-[#c6ac8f]"></i>
-          <span>Add to Queue</span>
-        </button>
-        <button id="ctx-btn-add-playlist" type="button" class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#202532] transition text-left cursor-pointer">
-          <i data-lucide="folder-plus" class="w-4 h-4 text-amber-600 dark:text-amber-400"></i>
-          <span>Add to Playlist...</span>
-        </button>
-        <button id="ctx-btn-copy-link" type="button" class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-black dark:text-[#f3f4f6] hover:bg-almond-cream/40 dark:hover:bg-[#202532] transition text-left cursor-pointer">
-          <i data-lucide="link" class="w-4 h-4 text-stone-brown dark:text-[#8b95a5]"></i>
-          <span>Copy Direct Link</span>
-        </button>
+      <div class="relative"><div id="loop-range" hidden class="pointer-events-none absolute top-1/2 h-3 -translate-y-1/2 rounded border-x-2 border-good bg-good/30"></div><input id="player-seek" type="range" min="0" max="100" step="any" value="0" class="slider" aria-label="Position"><div class="flex justify-between font-mono text-xs text-faint"><span id="player-time">0:00</span><span id="player-duration">0:00</span></div></div>
+      <div class="flex items-center justify-between">
+        <button id="shuffle-btn" type="button" class="btn-icon h-11 w-11" title="Shuffle" aria-label="Shuffle" aria-pressed="false"><i data-icon="shuffle" class="w-5 h-5"></i></button><button id="player-prev" type="button" class="btn-icon h-12 w-12" title="Previous song" aria-label="Previous song"><i data-icon="skip-back" class="w-6 h-6"></i></button><button id="player-play" type="button" class="inline-flex h-16 w-16 items-center justify-center rounded-full bg-primary text-on-primary shadow-lg" title="Play" aria-label="Play"><i data-icon="play" class="w-7 h-7"></i></button><button id="player-next" type="button" class="btn-icon h-12 w-12" title="Next song" aria-label="Next song"><i data-icon="skip-forward" class="w-6 h-6"></i></button><button id="repeat-btn" type="button" class="btn-icon h-11 w-11" title="Repeat" aria-label="Repeat" aria-pressed="false"><i data-icon="repeat" class="w-5 h-5"></i></button>
+      </div>
+      <div class="flex items-center justify-between gap-1.5 border-t border-line pt-3">
+        <button id="queue-btn" type="button" class="btn px-3" title="Queue" aria-label="Queue"><i data-icon="list-music" class="w-4 h-4"></i><span class="hidden sm:inline">Queue</span></button>
+        <button id="save-btn" type="button" class="btn px-3"><i data-icon="bookmark-plus" class="w-4 h-4"></i><span>Save</span></button>
+        <button id="related-btn" type="button" class="btn px-3"><i data-icon="sparkles" class="w-4 h-4"></i><span>Related</span></button>
+        <button id="effects-btn" type="button" class="btn px-3" title="Equalizer" aria-label="Equalizer"><i data-icon="sliders-vertical" class="w-4 h-4"></i><span id="effects-label" class="hidden xs:inline">EQ</span></button>
+        <button id="volume-btn" type="button" class="btn px-3" title="Volume" aria-label="Volume"><i data-icon="volume-2" class="w-4 h-4"></i><span id="volume-label" class="hidden font-mono xs:inline">100%</span></button>
+        <div id="volume-menu" popover class="menu w-56"><div class="flex items-center gap-2 px-3 py-1"><button id="mute-btn" type="button" class="btn-icon h-8 w-8" aria-label="Mute" title="Mute"><i data-icon="volume-2" class="w-4 h-4"></i></button><input id="volume" type="range" min="0" max="1" step="0.01" class="slider" aria-label="Volume"></div></div>
       </div>
     </div>
-  </div>
+  </dialog>
 
-  <!-- Add Track to Playlist / Queue Bottom Drawer -->
-  <div id="add-to-playlist-modal" class="fixed inset-0 bg-jet-black/50 dark:bg-black/70 backdrop-blur-sm z-[120] flex flex-col justify-end p-0 sm:p-4 select-none" style="display: none;">
-    <!-- Backdrop Click to dismiss -->
-    <div id="add-playlist-backdrop" class="absolute inset-0"></div>
+  <dialog id="playlists-sheet" class="sheet" aria-labelledby="playlists-title">
+    <header class="sheet-head">
+      <span class="sheet-icon"><i data-icon="list-music" class="w-5 h-5"></i></span>
+      <div class="min-w-0 flex-1"><h2 id="playlists-title" class="sheet-title">Queue and playlists</h2><p id="playlists-subtitle" class="truncate text-[11px] text-faint">Synced between your devices</p></div>
+      <button type="button" data-close class="btn-icon -mr-2" title="Close" aria-label="Close"><i data-icon="x" class="w-5 h-5"></i></button>
+    </header>
+    <div class="flex shrink-0 items-center gap-2 border-b border-line px-4 py-3 sm:px-6"><div class="tabs flex-1" role="tablist"><button type="button" role="tab" class="tab" data-tab="queue">Up next <span id="queue-count" class="pill"></span></button><button type="button" role="tab" class="tab" data-tab="playlists">Playlists <span id="playlists-count" class="pill"></span></button></div></div>
+    <div id="playlists-body" class="flex min-h-[50dvh] flex-1 flex-col overflow-hidden"></div>
+  </dialog>
 
-    <!-- Sheet Container -->
-    <div class="relative w-full max-w-md sm:max-w-lg mx-auto bg-white dark:bg-[#15181f] border-t sm:border border-almond-cream dark:border-[#2b3240] rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[88vh] sm:max-h-[80vh] animate-in slide-in-from-bottom duration-200">
-      
-      <!-- Drag Handle (Mobile) -->
-      <div class="pt-3 pb-1.5 flex justify-center sm:hidden">
-        <div class="w-12 h-1.5 rounded-full bg-stone-brown/20 dark:bg-white/20"></div>
-      </div>
+  <dialog id="picker-sheet" class="sheet !max-w-md" aria-labelledby="picker-title">
+    <header class="sheet-head">
+      <span class="sheet-icon"><i data-icon="bookmark-plus" class="w-5 h-5"></i></span>
+      <div class="min-w-0 flex-1"><h2 id="picker-title" class="sheet-title">Save to playlist</h2><p id="picker-subtitle" class="truncate text-[11px] text-faint"></p></div>
+      <button type="button" data-close class="btn-icon -mr-2" title="Close" aria-label="Close"><i data-icon="x" class="w-5 h-5"></i></button>
+    </header>
+    <div id="picker-body" class="sheet-body flex flex-col gap-2"></div>
+    <form id="picker-form" class="flex shrink-0 gap-2 border-t border-line p-4 sm:px-6"><input id="picker-name" class="input" maxlength="200" placeholder="New playlist name" aria-label="New playlist name" required><button class="btn btn-primary shrink-0"><i data-icon="plus" class="w-4 h-4"></i>Create</button></form>
+  </dialog>
 
-      <!-- Header -->
-      <div class="px-5 sm:px-6 py-3.5 border-b border-almond-cream dark:border-[#262c38] flex items-center justify-between">
-        <div class="flex items-center gap-2.5 min-w-0">
-          <div class="w-8 h-8 rounded-xl bg-almond-cream/50 dark:bg-[#222734] text-stone-brown dark:text-[#c6ac8f] flex items-center justify-center shrink-0 shadow-sm">
-            <i data-lucide="plus-circle" class="w-4 h-4"></i>
-          </div>
-          <div class="min-w-0">
-            <h3 class="text-sm font-bold text-black dark:text-[#f3f4f6] truncate">Add to Playlist / Queue</h3>
-            <p id="add-modal-track-name" class="text-[11px] font-mono text-stone-brown/70 dark:text-[#9aa4b2] truncate">Track Name</p>
-          </div>
-        </div>
-        <button id="close-add-playlist-modal" type="button" class="p-2 rounded-xl text-stone-brown dark:text-[#9aa4b2] hover:text-black dark:hover:text-white hover:bg-almond-cream/40 dark:hover:bg-[#202532] transition" title="Close Drawer">
-          <i data-lucide="x" class="w-4 h-4"></i>
-        </button>
-      </div>
+  <dialog id="track-sheet" class="sheet !max-w-md" aria-labelledby="track-title">
+    <header class="sheet-head">
+      <span class="sheet-icon"><i data-icon="music" class="w-5 h-5"></i></span>
+      <div class="min-w-0 flex-1"><h2 id="track-title" class="sheet-title">Song</h2><p id="track-subtitle" class="truncate text-[11px] text-faint"></p></div>
+      <button type="button" data-close class="btn-icon -mr-2" title="Close" aria-label="Close"><i data-icon="x" class="w-5 h-5"></i></button>
+    </header>
+    <div id="track-actions" class="shrink-0 overflow-y-auto py-2 text-sm" role="menu"></div>
+  </dialog>
 
-      <!-- Drawer Content -->
-      <div class="p-4 sm:p-5 flex flex-col gap-3.5 overflow-y-auto flex-1 min-h-0">
-        <!-- Quick Add to Queue Option -->
-        <button id="btn-quick-add-to-queue" type="button" class="w-full px-3.5 py-2.5 text-xs font-semibold rounded-xl bg-almond-cream/35 dark:bg-[#202532] text-jet-black dark:text-[#f3f4f6] hover:bg-almond-cream/60 dark:hover:bg-[#282f3e] transition flex items-center justify-between border border-almond-cream/60 dark:border-[#2b3240]">
-          <span class="flex items-center gap-2.5">
-            <i data-lucide="play-circle" class="w-4 h-4 text-stone-brown dark:text-[#c6ac8f]"></i>
-            <span>Play Next / Add to Queue</span>
-          </span>
-          <span class="text-[10px] font-mono text-stone-brown/60 dark:text-[#758092]">Up Next</span>
-        </button>
+  <dialog id="related-sheet" class="sheet" aria-labelledby="related-title">
+    <header class="sheet-head">
+      <span class="sheet-icon"><i data-icon="sparkles" class="w-5 h-5"></i></span>
+      <div class="min-w-0 flex-1"><h2 id="related-title" class="sheet-title">Related</h2><p id="related-subtitle" class="truncate text-[11px] text-faint"></p></div>
+      <button id="related-refresh" type="button" class="btn-icon" title="Search again" aria-label="Search again"><i data-icon="refresh-cw" class="w-4 h-4"></i></button><button type="button" data-close class="btn-icon -mr-2" title="Close" aria-label="Close"><i data-icon="x" class="w-5 h-5"></i></button>
+    </header>
+    <div class="flex shrink-0 items-center gap-2 border-b border-line px-4 py-3 sm:px-6"><button id="related-back" type="button" hidden class="btn px-3"><i data-icon="arrow-left" class="w-4 h-4"></i>Back</button><div id="related-tabs" class="tabs flex-1" role="tablist"><button type="button" role="tab" class="tab" data-tab="videos">Songs</button><button type="button" role="tab" class="tab" data-tab="playlists">Playlists</button></div></div>
+    <div id="related-body" class="sheet-body min-h-[45dvh]"></div>
+    <div id="related-footer" hidden class="flex shrink-0 items-center justify-between gap-2 border-t border-line px-4 py-3 sm:px-6"><button id="related-all" type="button" class="btn">Select all</button><button id="related-download" type="button" class="btn btn-primary"><i data-icon="download" class="w-4 h-4"></i><span></span></button></div>
+  </dialog>
 
-        <div class="text-[10px] font-bold uppercase tracking-wider text-stone-brown/60 dark:text-[#758092] pt-1">Select Playlist</div>
+  <dialog id="import-sheet" class="sheet" aria-labelledby="import-title">
+    <header class="sheet-head">
+      <span class="sheet-icon"><i data-icon="download" class="w-5 h-5"></i></span>
+      <div class="min-w-0 flex-1"><h2 id="import-title" class="sheet-title">Download from YouTube</h2><p id="import-subtitle" class="truncate text-[11px] text-faint">Songs, videos and playlists</p></div>
+      <button type="button" data-close class="btn-icon -mr-2" title="Close" aria-label="Close"><i data-icon="x" class="w-5 h-5"></i></button>
+    </header>
+    <form id="import-form" class="sheet-body flex flex-col gap-4">
+      <div class="flex flex-col gap-1.5"><div class="flex items-center justify-between"><label for="import-links" class="label">Links</label><button id="import-file-btn" type="button" class="text-xs font-semibold text-accent hover:underline">Open a text file</button><input id="import-file" type="file" accept=".txt,text/plain" hidden></div><textarea id="import-links" rows="5" spellcheck="false" autocapitalize="off" class="input font-mono" placeholder="One link per line"></textarea><p id="import-count" class="hint" role="status">Links can point to a song, a video or a whole playlist.</p></div>
+      <div class="flex items-center justify-between gap-3"><span class="label">Format</span><div class="tabs" role="group" aria-label="Format"><button type="button" class="tab" data-format="m4a" aria-pressed="true">Audio</button><button type="button" class="tab" data-format="mp4" aria-pressed="false">Video</button></div></div>
+      <div class="flex items-center justify-between gap-3"><label for="import-playlist" class="label">Add to playlist</label><select id="import-playlist" class="input max-w-[60%] font-medium"></select></div>
+      <input id="import-new-playlist" hidden class="input" maxlength="200" placeholder="New playlist name" aria-label="New playlist name">
+      <label class="flex cursor-pointer items-center justify-between gap-3"><span class="label">Play next when ready</span><input id="import-next" type="checkbox" class="h-5 w-5 accent-accent"></label>
+      <div id="import-error" hidden role="alert" class="notice"></div>
+      <div class="flex justify-end gap-2"><button type="button" data-close class="btn">Cancel</button><button id="import-submit" class="btn btn-primary"><i data-icon="download" class="w-4 h-4"></i><span>Start download</span></button></div>
+    </form>
+  </dialog>
 
-        <!-- Scrollable Playlists list -->
-        <div id="add-modal-playlists-list" class="flex flex-col gap-1.5 max-h-56 overflow-y-auto pr-1"></div>
+  <dialog id="activity-sheet" class="sheet" aria-labelledby="activity-title">
+    <header class="sheet-head">
+      <span class="sheet-icon"><i data-icon="activity" class="w-5 h-5"></i></span>
+      <div class="min-w-0 flex-1"><h2 id="activity-title" class="sheet-title">Activity</h2><p id="activity-subtitle" class="truncate text-[11px] text-faint">Downloads on GitHub Actions</p></div>
+      <button type="button" data-close class="btn-icon -mr-2" title="Close" aria-label="Close"><i data-icon="x" class="w-5 h-5"></i></button>
+    </header>
+    <div id="activity-body" class="sheet-body min-h-[50dvh]"></div>
+  </dialog>
 
-        <!-- Create New Playlist Form inside drawer -->
-        <div class="pt-3 border-t border-almond-cream/60 dark:border-[#262c38] flex items-center gap-2">
-          <input 
-            type="text" 
-            id="input-new-playlist-inline" 
-            placeholder="New playlist name..." 
-            class="flex-1 px-3 py-2 text-xs bg-white dark:bg-[#1a1e26] border border-khaki-beige dark:border-[#353c4d] rounded-xl text-black dark:text-[#f3f4f6] focus:outline-none focus:ring-2 focus:ring-jet-black/20"
-          >
-          <button id="btn-create-playlist-inline" type="button" class="px-4 py-2 rounded-xl text-xs font-semibold bg-jet-black text-white dark:bg-[#f3f4f6] dark:text-[#0e1116] transition shrink-0 shadow-sm">
-            Create
-          </button>
-        </div>
+  <dialog id="effects-sheet" class="sheet" aria-labelledby="effects-title">
+    <header class="sheet-head">
+      <span class="sheet-icon"><i data-icon="sliders-vertical" class="w-5 h-5"></i></span>
+      <div class="min-w-0 flex-1"><h2 id="effects-title" class="sheet-title">Equalizer</h2></div>
+      <button id="effects-power" type="button" class="btn min-h-[34px] font-mono" aria-pressed="true">On</button><button type="button" data-close class="btn-icon -mr-2" title="Close" aria-label="Close"><i data-icon="x" class="w-5 h-5"></i></button>
+    </header>
+    <div class="min-h-0 overflow-y-auto">
+      <div id="effects-presets" class="no-scrollbar flex gap-2 overflow-x-auto border-b border-line px-4 py-3 sm:px-6" role="group" aria-label="Presets"></div>
+      <div id="effects-bands" class="flex justify-between gap-1 px-4 py-5 sm:px-6"></div>
+      <div class="flex flex-col gap-3 border-t border-line px-4 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6">
+        <div class="flex items-center gap-3"><label for="effects-width" class="label w-20 shrink-0">3D width</label><input id="effects-width" type="range" min="0" max="100" class="slider"><span id="effects-width-label" class="w-10 text-right font-mono text-xs text-muted"></span></div>
+        <div class="flex items-center gap-3"><span class="label w-20 shrink-0">Room</span><div class="tabs flex-1" role="group" aria-label="Room"><button type="button" class="tab" data-room="off">Off</button><button type="button" class="tab" data-room="studio">Studio</button><button type="button" class="tab" data-room="hall">Hall</button></div></div>
       </div>
     </div>
-  </div>
-  <!-- Ingestion Activity Bottom Drawer -->
-  <div id="activity-modal" class="fixed inset-0 bg-jet-black/50 dark:bg-black/70 backdrop-blur-sm z-[115] flex flex-col justify-end p-0 sm:p-4 select-none" style="display: none;">
-    <!-- Backdrop Click to dismiss -->
-    <div id="activity-backdrop" class="absolute inset-0"></div>
+  </dialog>
 
-    <!-- Sheet Container -->
-    <div class="relative w-full max-w-xl sm:max-w-2xl mx-auto bg-white dark:bg-[#15181f] border-t sm:border border-almond-cream dark:border-[#2b3240] rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh] sm:max-h-[85vh] animate-in slide-in-from-bottom duration-200">
-      
-      <!-- Drag Handle (Mobile) -->
-      <div class="pt-3 pb-1.5 flex justify-center sm:hidden">
-        <div class="w-12 h-1.5 rounded-full bg-stone-brown/20 dark:bg-white/20"></div>
-      </div>
-
-      <!-- Drawer Header -->
-      <div class="px-5 sm:px-6 py-3.5 border-b border-almond-cream dark:border-[#262c38] flex items-center justify-between">
-        <div class="flex items-center gap-2.5 min-w-0">
-          <div class="w-8 h-8 rounded-xl bg-almond-cream/50 dark:bg-[#222734] text-stone-brown dark:text-[#c6ac8f] flex items-center justify-center shrink-0 shadow-sm">
-            <i data-lucide="activity" class="w-4 h-4"></i>
-          </div>
-          <div class="min-w-0 flex items-center gap-2">
-            <h2 class="text-sm sm:text-base font-bold text-jet-black dark:text-[#f3f4f6] truncate">Ingestion Activity</h2>
-            <div class="w-2 h-2 rounded-full bg-stone-brown/40 dark:bg-[#758092]" id="activity-pulse-dot"></div>
-            <span id="activity-status-pill" class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-gray-100 dark:bg-[#202532] text-stone-brown dark:text-[#9aa4b2] shrink-0">Idle</span>
-          </div>
-        </div>
-        <button id="close-activity-modal-btn" class="p-2 rounded-xl text-stone-brown dark:text-[#9aa4b2] hover:text-black dark:hover:text-white hover:bg-almond-cream/40 dark:hover:bg-[#202532] transition" title="Close Drawer">
-          <i data-lucide="x" class="w-4 h-4"></i>
-        </button>
-      </div>
-
-      <!-- Drawer Body -->
-      <div class="p-4 sm:p-5 overflow-y-auto flex-1 flex flex-col gap-3.5 min-h-0">
-        <!-- Overview Card -->
-        <div class="bg-almond-cream/20 dark:bg-[#1a1e26] border border-almond-cream dark:border-[#2b3240] rounded-xl p-3.5 flex flex-col gap-2.5">
-          <!-- History selector + live stage bar -->
-          <div class="flex items-center justify-between gap-2 min-w-0">
-            <div id="activity-stage-bar" class="flex items-center gap-1 overflow-x-auto no-scrollbar text-[10px] font-semibold">
-              <span data-stage="queued" class="px-2 py-0.5 rounded-md bg-almond-cream/60 dark:bg-[#202532] text-stone-brown/70 dark:text-[#758092] whitespace-nowrap">1. Queued</span>
-              <span data-stage="prepare" class="px-2 py-0.5 rounded-md bg-almond-cream/60 dark:bg-[#202532] text-stone-brown/70 dark:text-[#758092] whitespace-nowrap">2. WARP / Expand</span>
-              <span data-stage="transfer" class="px-2 py-0.5 rounded-md bg-almond-cream/60 dark:bg-[#202532] text-stone-brown/70 dark:text-[#758092] whitespace-nowrap">3. Download & Upload</span>
-              <span data-stage="done" class="px-2 py-0.5 rounded-md bg-almond-cream/60 dark:bg-[#202532] text-stone-brown/70 dark:text-[#758092] whitespace-nowrap">4. Done</span>
-            </div>
-            <select id="activity-history-select" class="hidden max-w-[145px] shrink-0 px-2 py-1 text-[10px] font-medium rounded-lg bg-white dark:bg-[#202532] border border-almond-cream dark:border-[#353c4d] text-jet-black dark:text-[#f3f4f6] focus:outline-none truncate" title="Select recent ingestion run"></select>
-          </div>
-
-          <div class="flex items-center justify-between text-xs min-w-0">
-            <span id="activity-step-info" class="font-semibold text-jet-black dark:text-[#f3f4f6] truncate">Ready</span>
-            <span id="activity-time-elapsed" class="font-mono text-stone-brown dark:text-[#9aa4b2] text-[11px] shrink-0 ml-2">--:--</span>
-          </div>
-          <!-- Progress Bar -->
-          <div class="w-full bg-almond-cream/60 dark:bg-[#2b3240] rounded-full h-1.5 overflow-hidden">
-            <div id="activity-progress-bar" class="bg-jet-black dark:bg-[#f3f4f6] h-full rounded-full transition-all duration-300" style="width: 0%;"></div>
-          </div>
-          <div class="flex items-center justify-between text-[11px] text-stone-brown/70 dark:text-[#758092] pt-0.5 font-mono gap-2">
-            <span id="activity-counts" class="truncate">0 / 0 processed</span>
-            <a id="activity-github-link" href="#" target="_blank" rel="noopener noreferrer" class="hidden text-stone-brown dark:text-[#c6ac8f] hover:text-black dark:hover:text-white font-sans font-medium underline items-center gap-1 shrink-0">
-              <span>View Actions</span>
-              <i data-lucide="external-link" class="w-3 h-3"></i>
-            </a>
-          </div>
-          <!-- Meta Badges (WARP, Chunks, Skipped, Sync Channel) -->
-          <div id="activity-meta-badges" class="hidden flex-wrap items-center gap-1.5 pt-0.5"></div>
-          <!-- Quick Actions (Retry Failed, Sync Library, Mark Closed) -->
-          <div id="activity-quick-actions" class="hidden flex-wrap items-center gap-2 pt-1 border-t border-almond-cream/50 dark:border-[#262c38]">
-            <button id="btn-activity-retry-failed" type="button" class="hidden inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30 hover:bg-rose-500/25 transition">
-              <i data-lucide="rotate-cw" class="w-3 h-3"></i>
-              <span id="btn-activity-retry-label">Retry Failed</span>
-            </button>
-            <button id="btn-activity-sync-library" type="button" class="hidden inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25 transition">
-              <i data-lucide="folder-sync" class="w-3 h-3"></i>
-              <span>Sync Library</span>
-            </button>
-            <button id="btn-activity-resolve-run" type="button" class="hidden inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 hover:bg-amber-500/25 transition" title="Close stuck run if runner stopped responding">
-              <i data-lucide="x-circle" class="w-3 h-3"></i>
-              <span>Close Stuck Run</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- Tracks List -->
-        <div class="flex flex-col gap-2 flex-1 min-h-0">
-          <div class="flex items-center justify-between gap-2 px-1 select-none flex-wrap">
-            <div id="activity-filter-tabs" class="flex items-center gap-1 text-[10px] font-semibold">
-              <button type="button" data-filter="all" class="activity-filter-btn px-2 py-0.5 rounded-md bg-jet-black text-white dark:bg-[#f3f4f6] dark:text-[#0e1116] transition">All</button>
-              <button type="button" data-filter="active" class="activity-filter-btn px-2 py-0.5 rounded-md text-stone-brown dark:text-[#9aa4b2] hover:bg-almond-cream/50 dark:hover:bg-[#202532] transition">Active</button>
-              <button type="button" data-filter="succeeded" class="activity-filter-btn px-2 py-0.5 rounded-md text-stone-brown dark:text-[#9aa4b2] hover:bg-almond-cream/50 dark:hover:bg-[#202532] transition">Done</button>
-              <button type="button" data-filter="skipped_archive" class="activity-filter-btn px-2 py-0.5 rounded-md text-stone-brown dark:text-[#9aa4b2] hover:bg-almond-cream/50 dark:hover:bg-[#202532] transition">Cached</button>
-              <button type="button" data-filter="failed" class="activity-filter-btn px-2 py-0.5 rounded-md text-stone-brown dark:text-[#9aa4b2] hover:bg-almond-cream/50 dark:hover:bg-[#202532] transition">Failed</button>
-            </div>
-            <span id="activity-run-id-label" class="text-[10px] font-mono text-stone-brown/40 dark:text-[#505a6b]"></span>
-          </div>
-          <div id="activity-items-list" class="flex flex-col gap-1.5 max-h-72 sm:max-h-80 overflow-y-auto pr-1">
-            <div class="p-4 text-center text-xs text-stone-brown dark:text-[#9aa4b2] bg-almond-cream/15 dark:bg-[#1a1e26] rounded-xl border border-dashed border-almond-cream dark:border-[#2b3240] flex flex-col items-center gap-1.5">
-              <i data-lucide="info" class="w-4 h-4 text-stone-brown/60 dark:text-[#758092]"></i>
-              <span>No active ingestion. Click Import to download songs from YouTube.</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Drawer Footer -->
-      <div class="px-5 py-3 border-t border-almond-cream dark:border-[#262c38] bg-almond-cream/10 dark:bg-[#1a1e26] flex items-center justify-between">
-        <button id="refresh-activity-btn" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl font-semibold text-xs bg-white dark:bg-[#202532] hover:bg-almond-cream/40 dark:hover:bg-[#282e3b] text-jet-black dark:text-[#f3f4f6] border border-khaki-beige dark:border-[#353c4d] transition shadow-sm select-none">
-          <i data-lucide="refresh-cw" class="w-3.5 h-3.5 text-stone-brown dark:text-[#c6ac8f]" id="activity-refresh-icon"></i>
-          <span>Refresh</span>
-        </button>
-        <button id="dismiss-activity-btn" type="button" class="px-4 py-1.5 font-semibold text-xs rounded-xl bg-jet-black text-white dark:bg-[#f3f4f6] dark:text-[#0e1116] hover:bg-jet-black/80 dark:hover:bg-white transition shadow-sm">
-          Close
-        </button>
-      </div>
-
-    </div>
-  </div>
-
-  <!-- YouTube Import Bottom Drawer (yt-dlp Downloader) -->
-  <div id="import-modal" class="fixed inset-0 bg-jet-black/50 dark:bg-black/70 backdrop-blur-sm z-[115] flex flex-col justify-end p-0 sm:p-4 select-none" style="display: none;">
-    <!-- Backdrop Click to dismiss -->
-    <div id="import-backdrop" class="absolute inset-0"></div>
-
-    <!-- Sheet Container -->
-    <div class="relative w-full max-w-xl sm:max-w-2xl mx-auto bg-white dark:bg-[#15181f] border-t sm:border border-almond-cream dark:border-[#2b3240] rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh] sm:max-h-[85vh] animate-in slide-in-from-bottom duration-200">
-      
-      <!-- Drag Handle (Mobile) -->
-      <div class="pt-3 pb-1.5 flex justify-center sm:hidden">
-        <div class="w-12 h-1.5 rounded-full bg-stone-brown/20 dark:bg-white/20"></div>
-      </div>
-
-      <!-- Drawer Header -->
-      <div class="px-5 sm:px-6 py-3.5 border-b border-almond-cream dark:border-[#262c38] flex items-center justify-between">
-        <div class="flex items-center gap-3 min-w-0">
-          <div class="w-9 h-9 rounded-xl bg-jet-black text-white dark:bg-[#222734] dark:text-[#c6ac8f] flex items-center justify-center shrink-0 shadow-sm">
-            <i data-lucide="download-cloud" class="w-4 h-4 sm:w-5 sm:h-5"></i>
-          </div>
-          <div class="min-w-0">
-            <h2 class="text-sm sm:text-base font-bold text-black dark:text-[#f3f4f6] truncate">Import Music / Videos</h2>
-            <p class="text-[11px] sm:text-xs text-stone-brown dark:text-[#9aa4b2] truncate">Downloads from YouTube with yt-dlp &amp; adds to vault</p>
-          </div>
-        </div>
-        <button id="close-import-modal-btn" class="p-2 rounded-xl text-stone-brown dark:text-[#9aa4b2] hover:text-black dark:hover:text-white hover:bg-almond-cream/40 dark:hover:bg-[#202532] transition" title="Close Drawer">
-          <i data-lucide="x" class="w-4 h-4 sm:w-5 sm:h-5"></i>
-        </button>
-      </div>
-
-      <!-- Import Form inside Drawer Body -->
-      <form id="import-form" class="p-5 overflow-y-auto flex-1 flex flex-col gap-4 min-h-0">
-        
-        <!-- URLs Textarea -->
-        <div class="flex flex-col gap-1.5">
-          <label for="import-urls-input" class="text-xs font-semibold text-black dark:text-[#f3f4f6] flex items-center justify-between">
-            <span>YouTube Links or Video IDs</span>
-            <span class="text-[11px] font-normal text-stone-brown/70 dark:text-[#758092]">One per line</span>
-          </label>
-          <textarea 
-            id="import-urls-input" 
-            rows="3" 
-            placeholder="https://www.youtube.com/watch?v=...&#10;or video ID: dQw4w9WgXcQ"
-            class="w-full px-3 py-2 font-mono text-xs bg-white dark:bg-[#1a1e26] border border-khaki-beige dark:border-[#353c4d] rounded-xl text-black dark:text-[#f3f4f6] placeholder-stone-brown/50 dark:placeholder-[#758092] focus:outline-none focus:ring-2 focus:ring-jet-black/20 dark:focus:ring-white/20 focus:border-jet-black dark:focus:border-white/50 transition"
-          ></textarea>
-        </div>
-
-        <!-- OR File Upload for .txt -->
-        <div class="flex flex-col gap-1.5">
-          <label class="text-xs font-semibold text-black dark:text-[#f3f4f6]">Or Batch .txt File</label>
-          <input type="file" id="import-file-input" accept=".txt" class="hidden">
-          <div id="import-file-dropzone" class="flex items-center justify-between px-3.5 py-2.5 bg-almond-cream/30 dark:bg-[#1a1e26] border border-dashed border-khaki-beige dark:border-[#353c4d] rounded-xl cursor-pointer hover:bg-almond-cream/50 dark:hover:bg-[#202532] transition">
-            <div class="flex items-center gap-2.5 min-w-0">
-              <i data-lucide="file-text" class="w-4 h-4 text-stone-brown dark:text-[#9aa4b2] shrink-0"></i>
-              <span id="import-filename-display" class="text-xs text-stone-brown dark:text-[#9aa4b2] font-mono truncate">Select a .txt file (one link per line)</span>
-            </div>
-            <button type="button" id="import-clear-file-btn" class="text-xs text-stone-brown dark:text-[#9aa4b2] hover:text-black dark:hover:text-white font-semibold hidden shrink-0 ml-2">Remove</button>
-          </div>
-        </div>
-
-        <!-- Format Selector -->
-        <div class="flex items-center justify-between pt-1">
-          <span class="text-xs font-semibold text-black dark:text-[#f3f4f6]">Format</span>
-          <div class="flex items-center bg-almond-cream/40 dark:bg-[#1a1e26] p-1 rounded-xl border border-almond-cream dark:border-[#2b3240] gap-1">
-            <label class="cursor-pointer">
-              <input type="radio" name="import-format" value="m4a" checked class="sr-only import-format-radio">
-              <span class="import-format-pill active px-3 py-1 text-xs font-semibold rounded-lg transition text-jet-black dark:text-[#f3f4f6] bg-white dark:bg-[#242a38] shadow-sm inline-block">Audio (.m4a)</span>
-            </label>
-            <label class="cursor-pointer">
-              <input type="radio" name="import-format" value="mp4" class="sr-only import-format-radio">
-              <span class="import-format-pill px-3 py-1 text-xs font-semibold rounded-lg transition text-stone-brown dark:text-[#9aa4b2] hover:text-black dark:hover:text-white inline-block">Video (.mp4)</span>
-            </label>
-          </div>
-        </div>
-
-        <!-- Save to Playlist Selector (Optional) -->
-        <div class="flex flex-col gap-1.5 pt-1">
-          <div class="flex items-center justify-between gap-2">
-            <label for="import-playlist-select" class="text-xs font-semibold text-black dark:text-[#f3f4f6] flex items-center gap-1.5">
-              <i data-lucide="list-plus" class="w-3.5 h-3.5 text-stone-brown dark:text-[#c6ac8f]"></i>
-              <span>Add to Playlist</span>
-            </label>
-            <select id="import-playlist-select" class="max-w-[60%] px-2.5 py-1.5 text-xs font-medium rounded-xl bg-white dark:bg-[#1a1e26] border border-khaki-beige dark:border-[#353c4d] text-jet-black dark:text-[#f3f4f6] focus:outline-none focus:ring-2 focus:ring-jet-black/20 dark:focus:ring-white/20 truncate">
-              <option value="">Vault only (No playlist)</option>
-              <option value="__new__">+ Create New Playlist...</option>
-            </select>
-          </div>
-          <input
-            type="text"
-            id="import-new-playlist-name"
-            placeholder="New playlist name..."
-            class="hidden w-full px-3 py-2 text-xs bg-white dark:bg-[#1a1e26] border border-khaki-beige dark:border-[#353c4d] rounded-xl text-black dark:text-[#f3f4f6] placeholder-stone-brown/50 dark:placeholder-[#758092] focus:outline-none focus:ring-2 focus:ring-jet-black/20 dark:focus:ring-white/20"
-          >
-        </div>
-
-        <!-- Progress / Status Box -->
-        <div id="import-progress-box" class="p-3.5 rounded-xl bg-almond-cream/30 dark:bg-[#1a1e26] border border-almond-cream dark:border-[#2b3240] flex flex-col gap-2 hidden">
-          <div class="flex items-center gap-2">
-            <div id="import-spinner">
-              <i data-lucide="loader-2" class="w-4 h-4 text-jet-black dark:text-[#c6ac8f] animate-spin"></i>
-            </div>
-            <span id="import-status-text" class="text-xs font-bold text-jet-black dark:text-[#f3f4f6]">Processing import...</span>
-          </div>
-          <p id="import-status-subtext" class="text-[11px] font-mono text-stone-brown dark:text-[#9aa4b2] truncate">Initializing...</p>
-        </div>
-
-        <!-- Error Banner -->
-        <div id="import-error-msg" class="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-red-800 dark:text-red-300 text-xs hidden"></div>
-
-        <!-- Drawer Actions -->
-        <div class="flex items-center justify-end gap-2.5 pt-2">
-          <button type="button" id="cancel-import-btn" class="px-4 py-2 text-xs font-semibold rounded-xl bg-white dark:bg-[#202532] border border-khaki-beige dark:border-[#353c4d] text-stone-brown dark:text-[#9aa4b2] hover:bg-almond-cream/30 dark:hover:bg-[#282e3b] transition">Cancel</button>
-          <button type="submit" id="start-import-btn" class="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl bg-jet-black text-white hover:bg-black dark:bg-[#f3f4f6] dark:text-[#0e1116] dark:hover:bg-white transition shadow-sm">
-            <i data-lucide="download" class="w-3.5 h-3.5"></i>
-            <span>Start Download</span>
-          </button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-  <!-- Top Drawer Settings Panel (Consolidated Tokens & System Configuration) -->
-  <div id="settings-drawer" class="fixed inset-0 bg-jet-black/50 dark:bg-black/70 backdrop-blur-sm z-[115] flex flex-col justify-start p-0 sm:p-4 select-none" style="display: none;">
-    <!-- Backdrop Click to dismiss -->
-    <div id="settings-backdrop" class="absolute inset-0"></div>
-
-    <!-- Sheet Container (Sliding in from top) -->
-    <div class="relative w-full max-w-xl sm:max-w-2xl md:max-w-3xl mx-auto bg-white dark:bg-[#15181f] border-b sm:border border-almond-cream dark:border-[#2b3240] rounded-b-3xl sm:rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh] sm:max-h-[88vh] animate-in slide-in-from-top duration-200">
-      
-      <!-- Drawer Header -->
-      <div class="px-5 sm:px-7 py-3.5 sm:py-4 border-b border-almond-cream dark:border-[#262c38] flex items-center justify-between bg-almond-cream/20 dark:bg-[#181c25]">
-        <div class="flex items-center gap-3">
-          <div class="w-9 h-9 rounded-xl bg-almond-cream/50 dark:bg-[#222734] text-stone-brown dark:text-[#c6ac8f] flex items-center justify-center shrink-0 shadow-sm">
-            <i data-lucide="settings" class="w-5 h-5"></i>
-          </div>
-          <div>
-            <h2 class="text-sm sm:text-base font-bold text-black dark:text-[#f3f4f6]">Settings & Access Tokens</h2>
-            <p class="text-[11px] sm:text-xs font-mono text-stone-brown/70 dark:text-[#9aa4b2]">Manage dataset, GitHub runner, and Cloudflare Worker credentials</p>
-          </div>
-        </div>
-
-        <button type="button" id="btn-close-settings" class="p-2 rounded-xl text-stone-brown dark:text-[#9aa4b2] hover:text-black dark:hover:text-white hover:bg-almond-cream/40 dark:hover:bg-[#202532] transition" title="Close Settings">
-          <i data-lucide="x" class="w-4 h-4 sm:w-5 sm:h-5"></i>
-        </button>
-      </div>
-
-      <!-- Settings Form & Scrollable Body -->
-      <form id="settings-form" class="flex-1 overflow-y-auto p-5 sm:p-7 flex flex-col gap-5">
-        <!-- Hidden username for password manager compatibility -->
-        <input type="text" name="username" id="auth-username" autocomplete="username" class="sr-only" tabindex="-1">
-
-        <!-- Section 1: Hugging Face Media Vault -->
-        <div class="flex flex-col gap-2.5">
-          <div class="flex items-center justify-between">
-            <div class="flex items-center gap-2">
-              <span class="w-2 h-2 rounded-full bg-amber-500"></span>
-              <h3 class="text-xs font-bold uppercase tracking-wider text-black dark:text-[#f3f4f6]">Hugging Face Media Vault</h3>
-            </div>
-            <code id="modal-repo-id" class="px-2 py-0.5 bg-almond-cream/40 dark:bg-[#242a38] rounded text-[11px] font-mono text-jet-black dark:text-[#c6ac8f]">--</code>
-          </div>
-
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div class="flex flex-col gap-1.5">
-              <label for="hf-token-input" class="text-xs font-semibold text-stone-brown dark:text-[#9aa4b2] flex items-center justify-between">
-                <span>Hugging Face Read Token</span>
-                <a href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener noreferrer" class="text-accent-brown hover:underline text-[10px] dark:text-[#c6ac8f]">Get Read Token &nearr;</a>
-              </label>
-              <div class="relative flex items-center">
-                <input 
-                  type="password" 
-                  id="hf-token-input" 
-                  name="hf_token" 
-                  autocomplete="current-password" 
-                  placeholder="hf_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" 
-                  class="w-full px-3 py-2 pr-10 font-mono text-xs bg-white dark:bg-[#1a1e26] border border-khaki-beige dark:border-[#353c4d] rounded-xl text-black dark:text-[#f3f4f6] focus:outline-none focus:ring-2 focus:ring-jet-black/20 dark:focus:ring-white/20 transition"
-                >
-                <button type="button" class="btn-toggle-token-eye absolute right-2.5 text-stone-brown dark:text-[#9aa4b2] hover:text-black dark:hover:text-white p-1" data-target="hf-token-input" title="Toggle visibility">
-                  <i data-lucide="eye" class="w-4 h-4"></i>
-                </button>
-              </div>
-            </div>
-
-            <div class="flex flex-col gap-1.5">
-              <label for="hf-repo-input" class="text-xs font-semibold text-stone-brown dark:text-[#9aa4b2]">Dataset / Bucket (owner/name)</label>
-              <input 
-                type="text" 
-                id="hf-repo-input" 
-                name="hf_repo" 
-                placeholder="mnswa/trove_dataset" 
-                value="mnswa/trove_dataset"
-                class="w-full px-3 py-2 font-mono text-xs bg-white dark:bg-[#1a1e26] border border-khaki-beige dark:border-[#353c4d] rounded-xl text-black dark:text-[#f3f4f6] focus:outline-none focus:ring-2 focus:ring-jet-black/20 dark:focus:ring-white/20 transition"
-              >
-            </div>
-          </div>
-          <span class="text-[11px] text-stone-brown/70 dark:text-[#758092]">
-            Required to read dataset directory tree &amp; stream media files.
-          </span>
-        </div>
-
-        <!-- Section 2: GitHub Actions Runner (Ingestion / Downloads) -->
-        <div class="border-t border-almond-cream dark:border-[#262c38] pt-4 flex flex-col gap-2.5">
-          <div class="flex items-center justify-between">
-            <div class="flex items-center gap-2">
-              <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
-              <h3 class="text-xs font-bold uppercase tracking-wider text-black dark:text-[#f3f4f6]">GitHub Actions Runner</h3>
-            </div>
-            <span class="text-[11px] font-mono text-stone-brown/60 dark:text-[#758092]">Ingestion Runner</span>
-          </div>
-
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div class="flex flex-col gap-1.5">
-              <label for="gh-token-input" class="text-xs font-semibold text-stone-brown dark:text-[#9aa4b2] flex items-center justify-between">
-                <span>Personal Access Token</span>
-                <a href="https://github.com/settings/tokens/new?scopes=repo,workflow&amp;description=Trove+Runner" target="_blank" rel="noopener noreferrer" class="text-accent-brown hover:underline text-[10px] dark:text-[#c6ac8f]">Create PAT (workflow scope) &nearr;</a>
-              </label>
-              <div class="relative flex items-center">
-                <input 
-                  type="password" 
-                  id="gh-token-input" 
-                  name="gh_token" 
-                  placeholder="ghp_xxxxxxxxxxxxxxxxxxxx" 
-                  class="w-full px-3 py-2 pr-10 font-mono text-xs bg-white dark:bg-[#1a1e26] border border-khaki-beige dark:border-[#353c4d] rounded-xl text-black dark:text-[#f3f4f6] focus:outline-none focus:ring-2 focus:ring-jet-black/20 dark:focus:ring-white/20 transition"
-                >
-                <button type="button" class="btn-toggle-token-eye absolute right-2.5 text-stone-brown dark:text-[#9aa4b2] hover:text-black dark:hover:text-white p-1" data-target="gh-token-input" title="Toggle visibility">
-                  <i data-lucide="eye" class="w-4 h-4"></i>
-                </button>
-              </div>
-            </div>
-
-            <div class="flex flex-col gap-1.5">
-              <label for="gh-repo-input" class="text-xs font-semibold text-stone-brown dark:text-[#9aa4b2]">Repository (owner/repo)</label>
-              <input 
-                type="text" 
-                id="gh-repo-input" 
-                name="gh_repo" 
-                placeholder="mnswa/trove" 
-                value="mnswa/trove"
-                class="w-full px-3 py-2 font-mono text-xs bg-white dark:bg-[#1a1e26] border border-khaki-beige dark:border-[#353c4d] rounded-xl text-black dark:text-[#f3f4f6] focus:outline-none focus:ring-2 focus:ring-jet-black/20 dark:focus:ring-white/20 transition"
-              >
-            </div>
-          </div>
-          <span class="text-[11px] text-stone-brown/70 dark:text-[#758092]">
-            Used to dispatch ingestion runs when downloading songs/videos from YouTube.
-          </span>
-        </div>
-
-        <!-- Section 3: Cloudflare Workers (Recommendations & AI) -->
-        <div class="border-t border-almond-cream dark:border-[#262c38] pt-4 flex flex-col gap-2.5">
-          <div class="flex items-center justify-between">
-            <div class="flex items-center gap-2">
-              <span class="w-2 h-2 rounded-full bg-blue-500"></span>
-              <h3 class="text-xs font-bold uppercase tracking-wider text-black dark:text-[#f3f4f6]">Cloudflare Workers</h3>
-            </div>
-            <span class="text-[11px] font-mono text-stone-brown/60 dark:text-[#758092]">Recommendations, Lyrics & D1 Playlists</span>
-          </div>
-
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div class="flex flex-col gap-1.5">
-              <label for="worker-base-url-input" class="text-xs font-semibold text-stone-brown dark:text-[#9aa4b2]">Trove Worker API URL (Optional)</label>
-              <input 
-                type="url" 
-                id="worker-base-url-input" 
-                name="cf_base_url" 
-                placeholder="https://trove-worker.yourname.workers.dev" 
-                class="w-full px-3 py-2 font-mono text-xs bg-white dark:bg-[#1a1e26] border border-khaki-beige dark:border-[#353c4d] rounded-xl text-black dark:text-[#f3f4f6] focus:outline-none focus:ring-2 focus:ring-jet-black/20 dark:focus:ring-white/20 transition"
-              >
-              <span class="text-[10px] text-stone-brown/60 dark:text-[#758092]">One unified worker for Playlists, Metrics, Lyrics, and Recommendations.</span>
-            </div>
-
-            <div class="flex flex-col gap-1.5">
-              <div class="flex items-center justify-between gap-2">
-                <label for="worker-token-input" class="text-xs font-semibold text-stone-brown dark:text-[#9aa4b2]">Worker API Secret (256-bit Key)</label>
-                <button type="button" id="btn-verify-worker" class="px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-almond-cream/70 dark:bg-[#232936] hover:bg-almond-cream dark:hover:bg-[#2f3747] text-jet-black dark:text-[#c6ac8f] border border-khaki-beige/60 dark:border-[#353c4d] transition inline-flex items-center gap-1 cursor-pointer shrink-0" title="Verify Worker connection and 256-bit API secret against /health">
-                  <i data-lucide="shield-check" class="w-3 h-3"></i>
-                  <span>Verify Key</span>
-                </button>
-              </div>
-              <div class="relative flex items-center">
-                <input 
-                  type="password" 
-                  id="worker-token-input" 
-                  name="cf_token" 
-                  autocomplete="off"
-                  placeholder="Required when Worker URL is set (API_KEY)" 
-                  class="w-full px-3 py-2 pr-10 font-mono text-xs bg-white dark:bg-[#1a1e26] border border-khaki-beige dark:border-[#353c4d] rounded-xl text-black dark:text-[#f3f4f6] focus:outline-none focus:ring-2 focus:ring-jet-black/20 dark:focus:ring-white/20 transition"
-                >
-                <button type="button" class="btn-toggle-token-eye absolute right-2.5 text-stone-brown dark:text-[#9aa4b2] hover:text-black dark:hover:text-white p-1" data-target="worker-token-input" title="Toggle visibility">
-                  <i data-lucide="eye" class="w-4 h-4"></i>
-                </button>
-              </div>
-              <span id="worker-verify-status" class="text-[10px] text-stone-brown/60 dark:text-[#758092]">Sent via Authorization Bearer &amp; X-API-Key headers on every request.</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- Section 3.2: Lyrics Engine & Gemini AI -->
-        <div class="border-t border-almond-cream dark:border-[#262c38] pt-4 flex flex-col gap-3.5">
-          <div class="flex items-center justify-between gap-2">
-            <div class="flex items-center gap-2">
-              <span class="w-2 h-2 rounded-full bg-amber-500"></span>
-              <h3 class="text-xs font-bold uppercase tracking-wider text-black dark:text-[#f3f4f6]">Lyrics Engine &amp; Gemini AI</h3>
-            </div>
-            <span class="text-[10px] font-mono text-stone-brown/60 dark:text-[#758092]">Switch anytime in Lyrics tab</span>
-          </div>
-
-          <!-- Engine Toggle Switch -->
-          <div class="grid grid-cols-2 gap-2 p-1 rounded-xl border border-almond-cream/80 dark:border-[#2b3240] bg-almond-cream/25 dark:bg-[#181c25]">
-            <button type="button" id="settings-lyrics-engine-standard" class="px-3 py-2 rounded-lg text-xs font-semibold transition flex flex-col items-start text-left cursor-pointer bg-white dark:bg-[#252b38] text-jet-black dark:text-[#f3f4f6] shadow-xs">
-              <span>YouTube</span>
-              <span class="text-[10px] font-normal text-stone-brown/70 dark:text-[#8b95a5]">YouTube Music + LRCLIB</span>
-            </button>
-            <button type="button" id="settings-lyrics-engine-gemini" class="px-3 py-2 rounded-lg text-xs font-semibold transition flex flex-col items-start text-left cursor-pointer text-stone-brown dark:text-[#9aa4b2] hover:text-black dark:hover:text-white">
-              <span class="flex items-center gap-1.5">
-                <i data-lucide="sparkles" class="w-3.5 h-3.5 text-amber-600 dark:text-[#c6ac8f]"></i>
-                <span>Auto</span>
-              </span>
-              <span class="text-[10px] font-normal text-stone-brown/70 dark:text-[#8b95a5]">Dual script + line meaning + sync</span>
-            </button>
-          </div>
-          <input type="hidden" id="settings-lyrics-engine-value" value="standard">
-
-          <!-- Gemini API Key Input -->
+  <dialog id="settings-sheet" class="sheet sheet-top" aria-labelledby="settings-title">
+    <header class="sheet-head">
+      <span class="sheet-icon"><i data-icon="settings" class="w-5 h-5"></i></span>
+      <div class="min-w-0 flex-1"><h2 id="settings-title" class="sheet-title">Settings</h2></div>
+      <button type="button" data-close class="btn-icon -mr-2" title="Close" aria-label="Close"><i data-icon="x" class="w-5 h-5"></i></button>
+    </header>
+    <div class="sheet-body flex flex-col gap-6">
+      <form id="account-form" class="flex flex-col gap-4">
+        <h3 class="section-title">Connection</h3>
+        <p class="hint">The API key is your password. All other keys stay on your Cloudflare Worker.</p>
+        <div class="grid gap-3 sm:grid-cols-2">
           <div class="flex flex-col gap-1.5">
-            <label for="gemini-api-key-input" class="text-xs font-semibold text-stone-brown dark:text-[#9aa4b2]">Gemini API Key (for Gemini AI Lyrics)</label>
-            <div class="relative flex items-center">
-              <input
-                type="password"
-                id="gemini-api-key-input"
-                name="gemini_token"
-                autocomplete="off"
-                placeholder="Paste your Google AI Studio / Gemini key (kept in browser only)"
-                class="w-full px-3 py-2 pr-10 font-mono text-xs bg-white dark:bg-[#1a1e26] border border-khaki-beige dark:border-[#353c4d] rounded-xl text-black dark:text-[#f3f4f6] focus:outline-none focus:ring-2 focus:ring-jet-black/20 dark:focus:ring-white/20 transition"
-              >
-              <button type="button" class="btn-toggle-token-eye absolute right-2.5 text-stone-brown dark:text-[#9aa4b2] hover:text-black dark:hover:text-white p-1" data-target="gemini-api-key-input" title="Toggle visibility">
-                <i data-lucide="eye" class="w-4 h-4"></i>
-              </button>
-            </div>
-            <span class="text-[10px] text-stone-brown/60 dark:text-[#758092]">Uses <code>gemini-3.5-flash-lite</code> with multi-turn LRCLIB + web search. Stored locally on your device.</span>
-          </div>
-
-          <!-- Dual Script & Meaning Display Preferences -->
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-            <label class="flex items-start gap-2.5 p-2.5 rounded-xl border border-almond-cream/80 dark:border-[#2b3240] bg-almond-cream/20 dark:bg-[#181c25] hover:bg-almond-cream/30 dark:hover:bg-[#1e2330] cursor-pointer transition select-none">
-              <input type="checkbox" id="chk-lyrics-orig" class="mt-0.5 rounded border-khaki-beige dark:border-[#353c4d] text-jet-black dark:text-[#c6ac8f] focus:ring-0" checked>
-              <div class="flex flex-col">
-                <span class="text-xs font-semibold text-black dark:text-[#f3f4f6]">Original Script</span>
-                <span class="text-[10px] text-stone-brown/70 dark:text-[#758092]">Show native script (e.g. &ldquo;मुझको&rdquo;). Uncheck for Romanized-only.</span>
-              </div>
-            </label>
-            <label class="flex items-start gap-2.5 p-2.5 rounded-xl border border-almond-cream/80 dark:border-[#2b3240] bg-almond-cream/20 dark:bg-[#181c25] hover:bg-almond-cream/30 dark:hover:bg-[#1e2330] cursor-pointer transition select-none">
-              <input type="checkbox" id="chk-lyrics-roman" class="mt-0.5 rounded border-khaki-beige dark:border-[#353c4d] text-jet-black dark:text-[#c6ac8f] focus:ring-0" checked>
-              <div class="flex flex-col">
-                <span class="text-xs font-semibold text-black dark:text-[#f3f4f6]">Romanized Pronunciation</span>
-                <span class="text-[10px] text-stone-brown/70 dark:text-[#758092]">Show English letters alongside original script (e.g. &ldquo;Mujhko&rdquo;).</span>
-              </div>
-            </label>
-            <label class="flex items-start gap-2.5 p-2.5 rounded-xl border border-almond-cream/80 dark:border-[#2b3240] bg-almond-cream/20 dark:bg-[#181c25] hover:bg-almond-cream/30 dark:hover:bg-[#1e2330] cursor-pointer transition select-none">
-              <input type="checkbox" id="chk-lyrics-meaning" class="mt-0.5 rounded border-khaki-beige dark:border-[#353c4d] text-jet-black dark:text-[#c6ac8f] focus:ring-0" checked>
-              <div class="flex flex-col">
-                <span class="text-xs font-semibold text-black dark:text-[#f3f4f6]">Line-by-Line Meaning</span>
-                <span class="text-[10px] text-stone-brown/70 dark:text-[#758092]">Show English translation underneath each lyric line.</span>
-              </div>
-            </label>
-          </div>
+          <div class="flex items-center justify-between gap-2"><label for="set-key" class="label">API key</label></div>
+          <div class="relative"><input id="set-key" type="password" autocomplete="off" spellcheck="false" placeholder="Your long random key" class="input pr-10 font-mono">
+          <button type="button" data-reveal="set-key" class="btn-icon absolute right-0 top-1/2 h-9 w-9 -translate-y-1/2" aria-label="Show or hide API key" title="Show or hide"><i data-icon="eye" class="w-4 h-4"></i></button></div>
         </div>
-
-        <!-- Section 3.5: Device Storage & Audio Experience -->
-        <div class="border-t border-almond-cream dark:border-[#262c38] pt-4 flex flex-col gap-3.5">
-          <div class="flex items-center gap-2">
-            <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
-            <h3 class="text-xs font-bold uppercase tracking-wider text-black dark:text-[#f3f4f6]">Audio & Device Storage</h3>
-          </div>
-
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <!-- Device Media Cache Limit Slider -->
-            <div class="sm:col-span-2 p-3 rounded-xl border border-almond-cream/80 dark:border-[#2b3240] bg-almond-cream/20 dark:bg-[#181c25] flex flex-col gap-2">
-              <div class="flex items-center justify-between">
-                <div>
-                  <label for="device-media-cache-slider" class="text-xs font-semibold text-black dark:text-[#f3f4f6]">Device Media Cache Limit</label>
-                  <p class="text-[10px] text-stone-brown/70 dark:text-[#758092]">How many offline audio/video blobs to cache in IndexedDB on this device.</p>
-                </div>
-                <span id="device-media-cache-val" class="px-2 py-0.5 rounded-md bg-white dark:bg-[#202532] border border-almond-cream dark:border-[#2f3747] text-xs font-mono font-bold text-jet-black dark:text-[#c6ac8f] shrink-0">10 tracks</span>
-              </div>
-              <input 
-                type="range" 
-                id="device-media-cache-slider" 
-                min="5" 
-                max="100" 
-                step="5" 
-                value="10" 
-                class="w-full h-1.5 bg-almond-cream dark:bg-[#2b3240] rounded-lg appearance-none cursor-pointer accent-jet-black dark:accent-[#c6ac8f]"
-              >
-              <div class="flex justify-between text-[10px] font-mono text-stone-brown/50 dark:text-[#6b7688]">
-                <span>5 tracks (laptop/light)</span>
-                <span>50 tracks (balanced)</span>
-                <span>100 tracks (mobile/heavy)</span>
-              </div>
-            </div>
-
-            <!-- Volume Normalization Toggle -->
-            <label class="flex items-start gap-2.5 p-3 rounded-xl border border-almond-cream/80 dark:border-[#2b3240] bg-almond-cream/20 dark:bg-[#181c25] hover:bg-almond-cream/30 dark:hover:bg-[#1e2330] cursor-pointer transition select-none">
-              <input type="checkbox" id="chk-vol-normalization" class="mt-0.5 rounded border-khaki-beige dark:border-[#353c4d] text-jet-black dark:text-[#c6ac8f] focus:ring-0" checked>
-              <div class="flex flex-col">
-                <span class="text-xs font-semibold text-black dark:text-[#f3f4f6]">Auto Volume Normalization</span>
-                <span class="text-[10px] text-stone-brown/70 dark:text-[#758092]">Compress dynamic peaks to even out volume levels between songs via Web Audio.</span>
-              </div>
-            </label>
-
-            <!-- Crossfade Duration Selector -->
-            <div class="p-3 rounded-xl border border-almond-cream/80 dark:border-[#2b3240] bg-almond-cream/20 dark:bg-[#181c25] flex flex-col justify-between gap-1.5">
-              <div>
-                <label for="select-crossfade" class="text-xs font-semibold text-black dark:text-[#f3f4f6]">Crossfade & Gapless</label>
-                <p class="text-[10px] text-stone-brown/70 dark:text-[#758092]">Smooth volume fade transition between consecutive tracks.</p>
-              </div>
-              <select id="select-crossfade" class="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-[#15181f] border border-khaki-beige dark:border-[#353c4d] rounded-lg text-black dark:text-[#f3f4f6] focus:outline-none cursor-pointer">
-                <option value="0">Off (Immediate switch)</option>
-                <option value="2">2 seconds (Quick fade)</option>
-                <option value="3">3 seconds (Standard crossfade)</option>
-                <option value="5">5 seconds (Smooth DJ blend)</option>
-              </select>
-            </div>
-          </div>
+        
+          <div class="flex flex-col gap-1.5"><label for="set-worker" class="label">Worker address</label><input id="set-worker" class="input font-mono" inputmode="url" spellcheck="false" autocapitalize="off" placeholder="https://trove.example.workers.dev"></div>
         </div>
-
-        <!-- Section 4: Cache & Storage Management -->
-        <div class="border-t border-almond-cream dark:border-[#262c38] pt-4 flex flex-col gap-3">
-          <div class="flex items-center justify-between">
-            <div class="flex items-center gap-2">
-              <span class="w-2 h-2 rounded-full bg-rose-500"></span>
-              <h3 class="text-xs font-bold uppercase tracking-wider text-black dark:text-[#f3f4f6]">Storage & Cache Purge</h3>
-            </div>
-            <div class="flex items-center gap-2">
-              <button type="button" id="btn-purge-select-all" class="text-[11px] font-mono text-accent-brown dark:text-[#c6ac8f] hover:underline cursor-pointer">Select All</button>
-              <span class="text-stone-brown/40 dark:text-[#4a5568]">&bull;</span>
-              <button type="button" id="btn-purge-deselect-all" class="text-[11px] font-mono text-stone-brown/60 dark:text-[#758092] hover:underline cursor-pointer">Deselect</button>
-            </div>
-          </div>
-
-          <p class="text-[11px] text-stone-brown/70 dark:text-[#9aa4b2]">
-            Free up device storage or reset cached media, covers, and local tokens. Select which categories to wipe:
-          </p>
-
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <!-- Media Blobs (Offline Audio/Video) -->
-            <label class="flex items-start gap-2.5 p-2.5 rounded-xl border border-almond-cream/80 dark:border-[#2b3240] bg-almond-cream/20 dark:bg-[#181c25] hover:bg-almond-cream/30 dark:hover:bg-[#1e2330] cursor-pointer transition select-none">
-              <input type="checkbox" id="purge-chk-media" class="purge-chk mt-0.5 rounded border-khaki-beige dark:border-[#353c4d] text-rose-600 focus:ring-0" checked>
-              <div class="flex flex-col">
-                <span class="text-xs font-semibold text-black dark:text-[#f3f4f6]">Media Files (Audio / Video)</span>
-                <span class="text-[10px] text-stone-brown/70 dark:text-[#758092]">Offline cached audio & video blobs in IndexedDB</span>
-              </div>
-            </label>
-
-            <!-- Thumbnails & Covers -->
-            <label class="flex items-start gap-2.5 p-2.5 rounded-xl border border-almond-cream/80 dark:border-[#2b3240] bg-almond-cream/20 dark:bg-[#181c25] hover:bg-almond-cream/30 dark:hover:bg-[#1e2330] cursor-pointer transition select-none">
-              <input type="checkbox" id="purge-chk-thumbs" class="purge-chk mt-0.5 rounded border-khaki-beige dark:border-[#353c4d] text-rose-600 focus:ring-0" checked>
-              <div class="flex flex-col">
-                <span class="text-xs font-semibold text-black dark:text-[#f3f4f6]">Thumbnails & Cover Art</span>
-                <span class="text-[10px] text-stone-brown/70 dark:text-[#758092]">Cached cover images in IndexedDB & memory</span>
-              </div>
-            </label>
-
-            <!-- File Tree & Directory Structure -->
-            <label class="flex items-start gap-2.5 p-2.5 rounded-xl border border-almond-cream/80 dark:border-[#2b3240] bg-almond-cream/20 dark:bg-[#181c25] hover:bg-almond-cream/30 dark:hover:bg-[#1e2330] cursor-pointer transition select-none">
-              <input type="checkbox" id="purge-chk-tree" class="purge-chk mt-0.5 rounded border-khaki-beige dark:border-[#353c4d] text-rose-600 focus:ring-0" checked>
-              <div class="flex flex-col">
-                <span class="text-xs font-semibold text-black dark:text-[#f3f4f6]">Dataset File Tree</span>
-                <span class="text-[10px] text-stone-brown/70 dark:text-[#758092]">Cached repository folder listings & metadata</span>
-              </div>
-            </label>
-
-            <!-- Playlists & Queue -->
-            <label class="flex items-start gap-2.5 p-2.5 rounded-xl border border-almond-cream/80 dark:border-[#2b3240] bg-almond-cream/20 dark:bg-[#181c25] hover:bg-almond-cream/30 dark:hover:bg-[#1e2330] cursor-pointer transition select-none">
-              <input type="checkbox" id="purge-chk-queue" class="purge-chk mt-0.5 rounded border-khaki-beige dark:border-[#353c4d] text-rose-600 focus:ring-0">
-              <div class="flex flex-col">
-                <span class="text-xs font-semibold text-black dark:text-[#f3f4f6]">Queue & Playback History</span>
-                <span class="text-[10px] text-stone-brown/70 dark:text-[#758092]">Active queue, playback position, recent tracks</span>
-              </div>
-            </label>
-
-            <!-- Access Tokens & Credentials -->
-            <label class="flex items-start gap-2.5 p-2.5 rounded-xl border border-almond-cream/80 dark:border-[#2b3240] bg-almond-cream/20 dark:bg-[#181c25] hover:bg-almond-cream/30 dark:hover:bg-[#1e2330] cursor-pointer transition select-none">
-              <input type="checkbox" id="purge-chk-tokens" class="purge-chk mt-0.5 rounded border-khaki-beige dark:border-[#353c4d] text-rose-600 focus:ring-0">
-              <div class="flex flex-col">
-                <span class="text-xs font-semibold text-rose-600 dark:text-rose-400">Tokens & Configuration</span>
-                <span class="text-[10px] text-stone-brown/70 dark:text-[#758092]">Hugging Face, GitHub PAT & Worker tokens</span>
-              </div>
-            </label>
-
-            <!-- PWA & Service Worker -->
-            <label class="flex items-start gap-2.5 p-2.5 rounded-xl border border-almond-cream/80 dark:border-[#2b3240] bg-almond-cream/20 dark:bg-[#181c25] hover:bg-almond-cream/30 dark:hover:bg-[#1e2330] cursor-pointer transition select-none">
-              <input type="checkbox" id="purge-chk-sw" class="purge-chk mt-0.5 rounded border-khaki-beige dark:border-[#353c4d] text-rose-600 focus:ring-0">
-              <div class="flex flex-col">
-                <span class="text-xs font-semibold text-black dark:text-[#f3f4f6]">Service Worker & App Shell</span>
-                <span class="text-[10px] text-stone-brown/70 dark:text-[#758092]">PWA cache storage & cached scripts/styles</span>
-              </div>
-            </label>
-          </div>
-
-          <div class="flex items-center justify-between pt-1">
-            <span id="purge-status-label" class="text-[11px] font-mono text-stone-brown/60 dark:text-[#758092]">Select items and click Purge</span>
-            <button type="button" id="btn-purge-cache" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-xl bg-rose-600 hover:bg-rose-700 text-white transition shadow-sm cursor-pointer">
-              <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
-              <span>Purge Selected Cache</span>
-            </button>
-          </div>
-        </div>
-
-        <div id="settings-error-msg" class="p-2.5 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-red-800 dark:text-red-300 text-xs hidden"></div>
+        <div id="account-status" role="status" hidden class="card p-3 text-xs"></div>
+        <div class="flex justify-end"><button id="account-save" class="btn btn-primary">Save and check</button></div>
       </form>
-
-      <!-- Drawer Footer -->
-      <div class="px-5 sm:px-7 py-3 sm:py-3.5 border-t border-almond-cream dark:border-[#262c38] bg-almond-cream/15 dark:bg-[#181c25] flex items-center justify-between text-xs">
-        <div class="flex items-center gap-2">
-          <button type="button" id="btn-force-update" class="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-mono font-medium rounded-lg text-stone-brown/80 dark:text-[#9aa4b2] hover:text-black dark:hover:text-white hover:bg-almond-cream/50 dark:hover:bg-[#202532] transition border border-almond-cream/80 dark:border-[#2f3747]" title="Force refresh and purge PWA cache">
-            <i data-lucide="refresh-cw" class="w-3 h-3"></i>
-            <span>Check Updates</span>
-          </button>
-        </div>
-        <div class="flex items-center gap-2.5 ml-auto">
-          <button type="button" id="btn-cancel-settings" class="px-3.5 py-1.5 text-xs font-semibold rounded-xl bg-white dark:bg-[#202532] border border-khaki-beige dark:border-[#353c4d] text-stone-brown dark:text-[#9aa4b2] hover:bg-almond-cream/30 dark:hover:bg-[#282e3b] transition">
-            Cancel
-          </button>
-          <button type="button" id="btn-save-settings" class="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold rounded-xl bg-jet-black text-white hover:bg-black dark:bg-[#f3f4f6] dark:text-[#0e1116] dark:hover:bg-white transition shadow-sm">
-            <i data-lucide="check" class="w-3.5 h-3.5"></i>
-            <span>Save & Apply</span>
-          </button>
-        </div>
-      </div>
-
+      <section class="flex flex-col gap-3 border-t border-line pt-5"><h3 class="section-title">Playback</h3>
+        <div class="grid gap-3 sm:grid-cols-2">
+          <label class="card flex cursor-pointer items-start gap-2.5 p-3"><input id="set-normalize" type="checkbox" class="mt-0.5 h-4 w-4 accent-accent"><span class="flex flex-col"><span class="label">Even volume</span><span class="hint">Turns loud songs down so they match the others.</span></span></label>
+          <div class="card flex items-center justify-between gap-3 p-3"><label for="set-crossfade" class="label">Crossfade</label><select id="set-crossfade" class="input w-auto"><option value="0">Off</option><option value="2">2 seconds</option><option value="3">3 seconds</option><option value="5">5 seconds</option></select></div>
+        </div></section>
+      <section class="flex flex-col gap-3 border-t border-line pt-5"><h3 class="section-title">Storage on this device</h3>
+        <label class="card flex cursor-pointer items-start gap-2.5 p-3"><input id="set-autosave" type="checkbox" class="mt-0.5 h-4 w-4 accent-accent"><span class="flex flex-col"><span class="label">Keep songs you listen to</span><span class="hint">Saves them on Wi-Fi so they start at once and work offline. The oldest make room for new ones.</span></span></label>
+        <div class="flex items-center gap-3"><label for="set-limit" class="label shrink-0">Space for these</label><input id="set-limit" type="range" min="250" max="5000" step="250" class="slider"><span id="set-limit-label" class="w-16 text-right font-mono text-xs text-muted"></span></div>
+        <div id="storage-actions" class="flex flex-col divide-y divide-line rounded-xl border border-line"></div></section>
+      <section class="flex flex-col gap-3 border-t border-line pt-5"><h3 class="section-title">Playlists backup</h3>
+        <div class="flex flex-wrap gap-2"><button id="export-btn" type="button" class="btn"><i data-icon="upload" class="w-4 h-4"></i>Save to a file</button><button id="restore-btn" type="button" class="btn"><i data-icon="download" class="w-4 h-4"></i>Restore from a file</button><input id="restore-file" type="file" accept=".json,application/json" hidden></div></section>
+      <section id="stats-section" hidden class="flex flex-col gap-3 border-t border-line pt-5"><h3 class="section-title">Your listening</h3><div id="stats-body" class="text-xs text-muted"></div></section>
     </div>
-  </div>
+  </dialog>
 
-  <!-- Exit Toast Notification -->
-  <div id="trove-exit-toast" class="fixed bottom-24 sm:bottom-20 left-1/2 -translate-x-1/2 z-[140] px-5 py-3 sm:px-6 sm:py-3.5 max-w-[90vw] sm:max-w-md bg-jet-black/95 dark:bg-[#1a1f2c]/95 backdrop-blur-md border border-stone-brown/30 dark:border-[#3a4459] text-white dark:text-[#f3f4f6] text-xs sm:text-sm font-semibold rounded-full shadow-[0_12px_36px_rgba(0,0,0,0.35)] dark:shadow-[0_12px_36px_rgba(0,0,0,0.7)] transition-all duration-300 pointer-events-none opacity-0 translate-y-4 select-none flex items-center gap-2.5 overflow-hidden">
-    Press back again to exit
-  </div>
+  <dialog id="confirm-sheet" class="sheet !max-w-md" aria-labelledby="confirm-title">
+    <header class="sheet-head">
+      <span class="sheet-icon"><i data-icon="circle-alert" class="w-5 h-5"></i></span>
+      <div class="min-w-0 flex-1"><h2 id="confirm-title" class="sheet-title"></h2></div>
+      <button type="button" data-close class="btn-icon -mr-2" title="Close" aria-label="Close"><i data-icon="x" class="w-5 h-5"></i></button>
+    </header>
+    <div class="flex flex-col gap-4 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6"><p id="confirm-text" class="text-sm text-muted"></p><div class="flex justify-end gap-2"><button type="button" data-close class="btn">Cancel</button><button id="confirm-ok" type="button" class="btn btn-primary"></button></div></div>
+  </dialog>
 
-  <!-- Self-hosted Vendor Libraries (Deferred to eliminate main-thread startup blockage) -->
-  <script src="./assets/vendor/lucide.min.js"></script>
-  <script src="./assets/vendor/jsmediatags.min.js" defer></script>
-  <script src="./assets/vendor/motion.js" defer></script>
-
-  <!-- Application Configuration & Modular Logic -->
-  <script src="./config.js"></script>
-  <script src="./js/utils.js"></script>
-  <script src="./js/state.js"></script>
-  <script src="./js/settings.js"></script>
-  <script src="./js/equalizer.js"></script>
-  <script src="./js/player.js"></script>
-  <script src="./js/activity.js"></script>
-  <script src="./js/importer.js"></script>
-  <script src="./js/recommendations.js"></script>
-  <script src="./js/lyrics.js"></script>
-  <script src="./js/playlists.js"></script>
-  <script src="./js/explorer.js"></script>
-  <script src="./js/gestures.js"></script>
-  <script src="./js/app.js"></script>
+  <div id="toast" popover="manual" role="status" class="fixed inset-x-0 bottom-28 top-auto mx-auto w-fit max-w-[92vw] rounded-2xl bg-primary px-5 py-3 text-sm font-semibold text-on-primary shadow-xl [&:popover-open]:flex [&:popover-open]:items-center [&:popover-open]:gap-3"></div>
 </body>
 </html>

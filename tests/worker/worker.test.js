@@ -1,0 +1,230 @@
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, beforeEach, test } from "node:test";
+import worker from "../../workers/index.js";
+import { pickBestMatch } from "../../workers/routes/lyrics.js";
+import { cleanUpHistory } from "../../workers/routes/metrics.js";
+import { createD1, migrate } from "./d1.js";
+
+const realFetch = globalThis.fetch;
+let env, github;
+
+beforeEach(() => {
+  env = { API_KEY: "key", GH_TOKEN: "gh", HF_TOKEN: "hf_secret", DB: createD1() };
+  github = { calls: [], reply: () => new Response(null, { status: 204 }) };
+  globalThis.fetch = async (url, init) => {
+    github.calls.push({ url: String(url), body: init?.body && JSON.parse(init.body) });
+    return github.reply(String(url));
+  };
+});
+afterEach(() => (globalThis.fetch = realFetch));
+
+async function call(method, path, body, token = "key") {
+  const request = new Request(`https://api.test${path}`, {
+    method, headers: { Authorization: `Bearer ${token}` }, body: body && JSON.stringify(body)
+  });
+  const res = await worker.fetch(request, env, { waitUntil() {} });
+  return { status: res.status, ...(await res.json()) };
+}
+
+let n = 0;
+const op = (type, playlistId, rest) => ({ id: `op${++n}`, type, playlistId, ...rest });
+const sync = (...ops) => call("POST", "/playlists/sync", { ops });
+const paths = (result, id) => result.playlists.find((p) => p.id === id)?.items.map((i) => i.path);
+const songs = (...names) => names.map((path) => ({ path }));
+
+test("every route needs the key", async () => {
+  assert.equal((await call("GET", "/playlists", null, "wrong")).status, 401);
+  env.API_KEY = "";
+  assert.equal((await call("GET", "/playlists")).status, 503);
+});
+
+test("two devices adding songs both keep theirs", async () => {
+  await sync(op("save", "p", { name: "Mix" }), op("add", "p", { items: songs("a") }));
+  await sync(op("add", "p", { items: songs("b", "c") }));
+  const result = await sync(op("add", "p", { items: songs("d", "a") }));
+  assert.deepEqual(paths(result, "p"), ["a", "b", "c", "d"]);
+});
+
+test("a repeated change is applied once", async () => {
+  await sync(op("save", "p", { name: "Mix" }));
+  const add = op("add", "p", { items: songs("a") });
+  await sync(add);
+  await sync(op("remove", "p", { paths: ["a"] }));
+  assert.deepEqual(paths(await sync(add), "p"), []);
+});
+
+test("a deleted playlist does not come back from another device", async () => {
+  await sync(op("save", "p", { name: "Mix" }), op("delete", "p"));
+  const result = await sync(op("save", "p", { name: "Again" }), op("add", "p", { items: songs("a") }));
+  assert.equal(result.playlists.length, 0);
+});
+
+test("reordering keeps songs the device did not know about", async () => {
+  await sync(op("save", "p", { name: "Mix" }), op("add", "p", { items: songs("a", "b", "new") }));
+  assert.deepEqual(paths(await sync(op("order", "p", { paths: ["b", "a"] })), "p"), ["b", "a", "new"]);
+});
+
+test("likes and queue work without being created first", async () => {
+  const result = await sync(op("add", "_favorites", { items: songs("a") }), op("set", "_queue", { items: songs("x", "y") }));
+  assert.deepEqual(paths(result, "_favorites"), ["a"]);
+  assert.deepEqual(paths(await sync(op("set", "_queue", { items: songs("y") })), "_queue"), ["y"]);
+});
+
+test("one bad change rejects the whole request", async () => {
+  assert.equal((await sync(op("save", "p", { name: "Mix" }), op("explode", "p"))).status, 400);
+  assert.equal((await call("GET", "/playlists")).playlists.length, 0);
+});
+
+test("the migration keeps existing playlists, likes and queue", async () => {
+  const sqlite = new DatabaseSync(":memory:");
+  migrate(sqlite, (f) => f.startsWith("0001"));
+  const insert = sqlite.prepare("INSERT INTO playlists (id, name, items, updated_at) VALUES (?, ?, ?, 1)");
+  insert.run("p", "Old", JSON.stringify([{ path: "b.m4a", name: "b" }, { path: "a.m4a" }, { name: "no path" }]));
+  insert.run("_favorites", "Liked", JSON.stringify(["x.m4a", { path: "y.m4a" }]));
+  insert.run("broken", "Broken", "not json");
+  migrate(sqlite, (f) => !f.startsWith("0001"));
+  env.DB = createD1(sqlite, { migrated: true });
+  const result = await call("GET", "/playlists");
+  assert.deepEqual(paths(result, "p"), ["b.m4a", "a.m4a"]);
+  assert.deepEqual(paths(result, "_favorites"), ["x.m4a", "y.m4a"]);
+  assert.deepEqual(paths(result, "broken"), []);
+});
+
+const VIDEO = "https://youtu.be/dQw4w9WgXcQ";
+const dispatch = (extra) => call("POST", "/ingest/dispatch", { targets: VIDEO, request_id: "r1", ...extra });
+const lastInputs = () => github.calls.findLast((c) => c.url.endsWith("/dispatches")).body.inputs;
+
+test("a double tap starts one run, and no Hugging Face token is sent", async () => {
+  const first = await dispatch({ hf_token: "hf_secret" });
+  const second = await dispatch();
+  assert.equal(second.run_id, first.run_id);
+  assert.equal(github.calls.length, 1);
+  assert.equal("hf_token" in lastInputs(), false);
+  assert.equal(lastInputs().targets, "https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+});
+
+test("a refused dispatch closes the run and its songs", async () => {
+  github.reply = () => Response.json({ message: "Bad credentials" }, { status: 401 });
+  const result = await dispatch();
+  assert.equal(result.status, 502);
+  const { run, items } = await call("GET", "/ingest/status");
+  assert.equal(run.status, "failed");
+  assert.equal(items[0].status, "failed");
+});
+
+test("the run token works for its own run, until the run ends", async () => {
+  await sync(op("save", "p", { name: "Mix" }));
+  const { run_id } = await dispatch({ target_playlist_id: "p" });
+  const other = await dispatch({ request_id: "r2" });
+  github.calls.pop();
+  const token = lastInputs().callback_token;
+  const update = (body, id = run_id) => call("POST", "/ingest/update", { run_id: id, ...body }, token);
+
+  assert.equal((await update({ event: "phase_update" }, other.run_id)).status, 401);
+  assert.equal((await call("GET", "/playlists", null, token)).status, 401);
+  const items = [1, 2].map((i) => ({ track_index: i, url: `u${i}`, title: `T${i}`, song_id: `s${i}` }));
+  assert.equal((await update({ event: "tracks_expanded", total_tracks: 2, items })).status, 200);
+  await update({ event: "item_started", track_index: 1 });
+  await update({ event: "item_ended", track_index: 1, status: "succeeded", size_bytes: 5 });
+  await update({ event: "item_ended", track_index: 2, status: "skipped_filter", error: "Short" });
+  await update({ event: "phase_update", uploaded_media: 1, playlist_entries: [{ path: "T1 [s1].m4a", title: "T1" }], meta: { callback_token_hash: "x" } });
+  await update({ event: "run_ended", phase_detail: "1 imported", succeeded_tracks: 1 });
+
+  const { run, items: rows } = await call("GET", `/ingest/status?run_id=${run_id}`);
+  assert.deepEqual([run.status, run.succeeded_tracks, run.failed_tracks, run.phase_detail], ["completed", 1, 0, "1 imported"]);
+  assert.deepEqual(rows.map((r) => r.status), ["succeeded", "skipped_filter"]);
+  assert.equal(run.meta.uploaded_media, 1);
+  assert.equal("callback_token_hash" in run.meta, false);
+  assert.deepEqual(paths(await call("GET", "/playlists"), "p"), ["T1 [s1].m4a"]);
+  assert.equal((await update({ event: "phase_update" })).status, 401);
+});
+
+test("a quiet run is matched to GitHub by its job ID, not by time", async () => {
+  const { run_id } = await dispatch();
+  env.DB.sqlite.exec("UPDATE ingest_runs SET meta_json = json_set(meta_json, '$.last_telemetry_at', 0)");
+  github.reply = () => Response.json({ workflow_runs: [
+    { id: 1, display_title: "Ingest run_other", status: "completed", conclusion: "success" },
+    { id: 2, display_title: `Ingest ${run_id}`, status: "completed", conclusion: "cancelled" }
+  ] });
+  const { run, items } = await call("GET", "/ingest/status");
+  assert.deepEqual([run.github_run_id, run.status, items[0].status], ["2", "failed", "failed"]);
+});
+
+test("listens are counted, and old history becomes hourly totals", async () => {
+  const listen = { path: "a.m4a", title: "A", artist: "B", duration: 100, seconds: 90, completed: true, hour: 21, day: 5 };
+  await call("POST", "/metrics/listen", listen);
+  await call("POST", "/metrics/listen", { ...listen, seconds: 40, completed: false });
+  await cleanUpHistory(env.DB, Date.now() + 366 * 24 * 60 * 60 * 1000);
+  const result = await call("GET", "/metrics/summary");
+  assert.deepEqual([result.plays, result.seconds, result.peakHour], [2, 130, 21]);
+  assert.equal(env.DB.sqlite.prepare("SELECT COUNT(*) AS n FROM play_history").get().n, 0);
+});
+
+test("lyrics must match the song", () => {
+  const right = { trackName: "Hello", artistName: "Adele", duration: 295, plainLyrics: "x", syncedLyrics: "[00:01.00]x" };
+  const wrongArtist = { ...right, artistName: "Lionel Richie", duration: 250 };
+  const song = { title: "Adele - Hello (Official Video)", artist: "", duration: 296 };
+  assert.equal(pickBestMatch([wrongArtist, right], song), right);
+  assert.equal(pickBestMatch([wrongArtist], song), null);
+  assert.equal(pickBestMatch([{ ...right, trackName: "Skyfall" }], song), null);
+});
+
+test("lyrics offsets survive a lyrics update", async () => {
+  const put = (body) => call("PUT", "/lyrics/cache", { path: "a", engine: "standard", ...body });
+  assert.equal((await put({ syncOffsetSec: 1 })).status, 404);
+  await put({ data: { lyrics: "one" }, syncOffsetSec: 1.5 });
+  await put({ data: { lyrics: "two" } });
+  const { data } = await call("GET", "/lyrics/cache?path=a&engine=standard");
+  assert.deepEqual([data.lyrics, data.syncOffsetSec], ["two", 1.5]);
+});
+
+const raw = (path, token = "key") => worker.fetch(new Request(`https://api.test${path}`, { headers: { Authorization: `Bearer ${token}` } }), env, { waitUntil() {} });
+
+test("gives a temporary link and keeps the Hugging Face token to itself", async () => {
+  const asked = [];
+  globalThis.fetch = async (url, init) => {
+    asked.push([String(url), init.headers.Authorization, init.redirect]);
+    return new Response(null, { status: 302, headers: { Location: "https://cdn.hf.co/x?Expires=1900000000&Signature=s" } });
+  };
+  const answer = await (await raw(`/files/link?path=${encodeURIComponent("a b/ü?.m4a")}`)).json();
+  assert.deepEqual(answer, { success: true, url: "https://cdn.hf.co/x?Expires=1900000000&Signature=s", expiresAt: 1900000000000 });
+  assert.deepEqual(asked, [["https://huggingface.co/buckets/mnswa/trove_dataset/resolve/a%20b%2F%C3%BC%3F.m4a", "Bearer hf_secret", "manual"]]);
+  assert.equal((await raw("/files/link?path=x", "wrong")).status, 401);
+  assert.equal((await raw("/files/link?path=..")).status, 400);
+  assert.equal(asked.length, 1);
+});
+
+test("a refused Hugging Face token is not mistaken for a wrong API key", async () => {
+  globalThis.fetch = async () => new Response("", { status: 401 });
+  const response = await raw("/files");
+  assert.equal(response.status, 502);
+  assert.match((await response.json()).error, /HF_TOKEN/);
+});
+
+test("passes the file list on page by page", async () => {
+  globalThis.fetch = async (url) => Response.json([{ type: "file", path: "a" }], {
+    headers: new URL(url).searchParams.get("cursor") ? {} : { Link: '<https://huggingface.co/api/buckets/x/tree?cursor=abc%3D%3D>; rel="next"' }
+  });
+  const first = await raw("/files");
+  assert.equal(first.headers.get("X-Next-Cursor"), "abc==");
+  assert.deepEqual(await first.json(), [{ type: "file", path: "a" }]);
+  assert.equal((await raw("/files?cursor=abc%3D%3D")).headers.get("X-Next-Cursor"), null);
+});
+
+test("a run gets the Hugging Face token once, and only with its own token", async () => {
+  const { run_id } = await dispatch();
+  const { callback_token } = lastInputs();
+  assert.ok(!JSON.stringify(github.calls).includes("hf_secret"));
+  assert.equal((await call("POST", "/ingest/token", { run_id }, "key")).status, 401);
+  assert.equal((await call("POST", "/ingest/token", { run_id }, callback_token)).hf_token, "hf_secret");
+  assert.equal((await call("POST", "/ingest/token", { run_id }, callback_token)).status, 403);
+  assert.ok(!JSON.stringify(await call("GET", "/ingest/status")).includes("hf_secret"));
+});
+
+test("a rebuild needs no links", async () => {
+  const { status, run_id } = await call("POST", "/ingest/dispatch", { targets: [], backfill: true, request_id: "b" });
+  assert.equal(status, 200);
+  assert.equal(lastInputs().backfill, "true");
+  assert.ok(run_id);
+});

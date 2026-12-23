@@ -3,14 +3,14 @@ Standard machine-readable logging and telemetry utilities for Trove.
 Format: [YYYY-MM-DD] [HH:MM:SS] [LOG_LEVEL] [service:component] {"json": "payload"}
 """
 
+import json
 import os
 import re
 import time
-import json
-import urllib.request
 import urllib.error
+import urllib.request
 from datetime import datetime, timezone
-from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
+from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
 # Cloudflare Worker Telemetry Configuration
 CF_WORKER_URL = os.environ.get("CF_WORKER_URL", "").strip()
@@ -41,24 +41,13 @@ def send_telemetry_event(event: str, run_id: str = "", retries: int = 1, timeout
     if not CF_WORKER_TOKEN:
         if not _MISSING_TOKEN_WARNED:
             _MISSING_TOKEN_WARNED = True
-            log_event(
-                "warn",
-                "ingest:telemetry",
-                event=event,
-                error="missing_github_secret",
-                message="Telemetry disabled: GitHub repository secret CF_WORKER_TOKEN (or WORKER_TOKEN / API_KEY) is empty. Frontend Verify Key uses browser localStorage and is not shared with GitHub Actions.",
-            )
+            log_event("warn", "ingest:telemetry", message="No callback token, so progress is not reported to the app")
         return
     target_endpoint = CF_WORKER_URL
     if not target_endpoint.endswith("/update") and not target_endpoint.endswith("/progress"):
         target_endpoint = target_endpoint.rstrip("/") + "/ingest/update"
 
-    payload = {
-        "event": event,
-        "run_id": run_id or JOB_ID,
-        "github_run_id": GITHUB_RUN_ID,
-        **kwargs
-    }
+    payload = {"event": event, "run_id": run_id or JOB_ID, "github_run_id": GITHUB_RUN_ID, **kwargs}
     headers = {
         "Content-Type": "application/json",
         "User-Agent": "Trove-Runner/1.0",
@@ -70,16 +59,9 @@ def send_telemetry_event(event: str, run_id: str = "", retries: int = 1, timeout
     last_err = None
     for attempt in range(retries + 1):
         try:
-            req = urllib.request.Request(
-                target_endpoint,
-                data=encoded,
-                headers=headers,
-                method="POST"
-            )
+            req = urllib.request.Request(target_endpoint, data=encoded, headers=headers, method="POST")
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 if resp.status in (200, 201, 204):
-                    title_or_desc = kwargs.get("title") or kwargs.get("phase_detail") or kwargs.get("url") or event
-                    log_event("info", "ingest:telemetry", event=event, target=title_or_desc, message=f"Telemetry delivered ({event})")
                     return
         except urllib.error.HTTPError as e:
             body_detail = ""
@@ -100,24 +82,36 @@ def send_telemetry_event(event: str, run_id: str = "", retries: int = 1, timeout
     log_event("warn", "ingest:telemetry", event=event, error=str(last_err), message="Telemetry skipped")
 
 
-def send_progress_ping(status: str, song_id: str = "", url: str = "", title: str = "", error: str = ""):
-    """Backward-compatible telemetry ping wrapper."""
-    event_map = {
-        "started": "run_started",
-        "downloading": "item_started",
-        "succeeded": "item_ended",
-        "failed": "item_ended",
-        "completed": "run_ended"
-    }
-    event = event_map.get(status, status)
-    send_telemetry_event(
-        event=event,
-        status=status,
-        song_id=song_id,
-        url=url,
-        title=title,
-        error=error
+def fetch_hf_token() -> str:
+    """Ask the Worker for the Hugging Face token. It answers once per run."""
+    if not (CF_WORKER_URL and CF_WORKER_TOKEN and JOB_ID):
+        return ""
+    url = re.sub(r"/ingest/update$", "", CF_WORKER_URL.rstrip("/")) + "/ingest/token"
+    request = urllib.request.Request(
+        url,
+        data=json.dumps({"run_id": JOB_ID}).encode(),
+        headers={
+            "Content-Type": "application/json",
+            "User-Agent": "Trove-Runner/1.0",
+            "Authorization": f"Bearer {CF_WORKER_TOKEN}",
+        },
     )
+    with urllib.request.urlopen(request, timeout=30) as response:
+        token = json.load(response)["hf_token"].strip()
+    print(f"::add-mask::{token}", flush=True)  # run logs are public
+    return token
+
+
+def retry(fn, attempts: int = 3, what: str = "request", base_delay: float = 2.0):
+    """Call fn, waiting 2s, 4s, 8s... between failures. Re-raises the last error."""
+    for attempt in range(1, attempts + 1):
+        try:
+            return fn()
+        except Exception as err:
+            if attempt == attempts:
+                raise
+            log_event("warn", "ingest:retry", what=what, attempt=attempt, error=str(err)[:200])
+            time.sleep(base_delay * 2 ** (attempt - 1))
 
 
 def format_bytes(bytes_val):
@@ -125,7 +119,7 @@ def format_bytes(bytes_val):
     if not bytes_val or bytes_val <= 0:
         return "0 B"
     bytes_float = float(bytes_val)
-    for unit in ['B', 'KB', 'MB', 'GB', 'TB']:
+    for unit in ["B", "KB", "MB", "GB", "TB"]:
         if bytes_float < 1024.0:
             return f"{bytes_float:.2f} {unit}"
         bytes_float /= 1024.0
@@ -150,7 +144,7 @@ def format_duration(seconds_val):
 def parse_targets(raw_text: str):
     """Extract, normalize, and deduplicate YouTube URLs (including playlists, Mixes & channels) or IDs."""
     targets = []
-    tokens = re.split(r'[\r\n\t ]+', raw_text.strip())
+    tokens = re.split(r"[\r\n\t ]+", raw_text.strip())
     tracking_params = {"si", "su", "feature", "pp", "igsh", "fbclid", "gclid", "ref", "source"}
 
     for token in tokens:
@@ -171,7 +165,7 @@ def parse_targets(raw_text: str):
                 continue
 
         vid_match = re.search(
-            r'(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|watch\?(?:.*&)?v=|shorts\/|live\/))([a-zA-Z0-9_-]{11})',
+            r"(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|watch\?(?:.*&)?v=|shorts\/|live\/))([a-zA-Z0-9_-]{11})",
             candidate,
             re.IGNORECASE,
         )
@@ -219,11 +213,12 @@ def parse_targets(raw_text: str):
                     continue
 
             filtered_qs = {
-                k: v for k, v in qs.items()
-                if k.lower() not in tracking_params and not k.lower().startswith("utm_")
+                k: v for k, v in qs.items() if k.lower() not in tracking_params and not k.lower().startswith("utm_")
             }
             new_query = urlencode(filtered_qs, doseq=True)
-            targets.append(urlunparse((parsed.scheme or "https", parsed.netloc, parsed.path, parsed.params, new_query, "")))
+            targets.append(
+                urlunparse((parsed.scheme or "https", parsed.netloc, parsed.path, parsed.params, new_query, ""))
+            )
         except Exception:
             targets.append(candidate)
 
@@ -234,4 +229,3 @@ def parse_targets(raw_text: str):
             seen.add(t)
             deduped.append(t)
     return deduped
-

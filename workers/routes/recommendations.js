@@ -1,12 +1,10 @@
 /**
- * Route Handler: YouTube Recommendations Extractor (/recommendations/*)
+ * YouTube recommendations.
  * Supports modern InnerTube `lockupViewModel`, `shortsLockupViewModel`, and legacy renderers.
  */
 
-import { jsonResponse, getAuthorizedEdgeCache, putAuthorizedEdgeCache } from "../common.js";
+import { HttpError, getAuthorizedEdgeCache, jsonResponse, putAuthorizedEdgeCache, str } from "../common.js";
 
-const API_URL = "https://www.youtube.com/youtubei/v1/next?prettyPrint=false";
-const BROWSE_API_URL = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false";
 const CLIENT_VERSION = "2.20261001.00.00";
 const USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -148,7 +146,7 @@ function extractVideoTags(title, badges = []) {
       }
     }
 
-    const bracketMatches = title.match(/[(\[{]([^)\]}]+)[)\]}]/g);
+    const bracketMatches = title.match(/[([{]([^)\]}]+)[)\]}]/g);
     if (bracketMatches) {
       for (const m of bracketMatches) {
         const inner = m.slice(1, -1).trim();
@@ -587,71 +585,35 @@ function findContinuation(data) {
   return null;
 }
 
-async function fetchNext(payload, retries = 2) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 12000);
+const CONTEXT = {
+  client: { clientName: "WEB", clientVersion: CLIENT_VERSION, hl: "en", gl: "US", visitorData: VISITOR_ID }
+};
 
+async function innertube(endpoint, payload, retries = 2) {
   try {
-    const res = await fetch(API_URL, {
+    const res = await fetch(`https://www.youtube.com/youtubei/v1/${endpoint}?prettyPrint=false`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Origin: "https://www.youtube.com",
-        Referer: "https://www.youtube.com/",
+        "Origin": "https://www.youtube.com",
+        "Referer": "https://www.youtube.com/",
         "User-Agent": USER_AGENT,
-        "X-Goog-Visitor-Id": VISITOR_ID,
+        "X-Goog-Visitor-Id": VISITOR_ID
       },
       body: JSON.stringify(payload),
-      signal: controller.signal,
+      signal: AbortSignal.timeout(12_000)
     });
-    clearTimeout(timer);
-
-    if (!res.ok) {
-      throw new Error(`YouTube returned status ${res.status}`);
-    }
+    if (!res.ok) throw new Error(`YouTube returned status ${res.status}`);
     return await res.json();
   } catch (err) {
-    clearTimeout(timer);
-    if (retries > 0) {
-      await new Promise((r) => setTimeout(r, 800));
-      return fetchNext(payload, retries - 1);
-    }
-    throw err;
+    if (retries <= 0) throw err;
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    return innertube(endpoint, payload, retries - 1);
   }
 }
 
-async function fetchBrowse(payload, retries = 2) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 12000);
-
-  try {
-    const res = await fetch(BROWSE_API_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Origin: "https://www.youtube.com",
-        Referer: "https://www.youtube.com/",
-        "User-Agent": USER_AGENT,
-        "X-Goog-Visitor-Id": VISITOR_ID,
-      },
-      body: JSON.stringify(payload),
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
-
-    if (!res.ok) {
-      throw new Error(`YouTube browse returned status ${res.status}`);
-    }
-    return await res.json();
-  } catch (err) {
-    clearTimeout(timer);
-    if (retries > 0) {
-      await new Promise((r) => setTimeout(r, 800));
-      return fetchBrowse(payload, retries - 1);
-    }
-    throw err;
-  }
-}
+const fetchNext = (payload) => innertube("next", payload);
+const fetchBrowse = (payload) => innertube("browse", payload);
 
 function extractPlaylistId(raw) {
   if (!raw) return null;
@@ -666,17 +628,7 @@ async function fetchPlaylistTracks(playlistId) {
   const cleanId = String(playlistId || "").trim();
   const browseId = cleanId.startsWith("VL") ? cleanId : `VL${cleanId}`;
 
-  const basePayload = {
-    context: {
-      client: {
-        clientName: "WEB",
-        clientVersion: CLIENT_VERSION,
-        hl: "en",
-        gl: "US",
-        visitorData: VISITOR_ID,
-      },
-    },
-  };
+  const basePayload = { context: CONTEXT };
 
   let data = null;
   try {
@@ -757,68 +709,16 @@ async function fetchPlaylistTracks(playlistId) {
   };
 }
 
-async function runExtractor(videoId, pages = 0, includeRaw = false, options = {}) {
-  const basePayload = {
-    context: {
-      client: {
-        clientName: "WEB",
-        clientVersion: CLIENT_VERSION,
-        hl: "en",
-        gl: "US",
-        visitorData: VISITOR_ID,
-      },
-    },
-    videoId,
-  };
-
-  const initial = await fetchNext(basePayload);
-  const parsed = parseRecommendations(initial, videoId);
-  const videos = [...parsed.videos];
-  const playlists = [...parsed.playlists];
-  let continuation = findContinuation(initial);
-  const rawPages = includeRaw ? [initial] : [];
-
-  for (let page = 0; page < pages && continuation; page++) {
-    try {
-      const pageData = await fetchNext({
-        context: basePayload.context,
-        continuation,
-      });
-      if (includeRaw) rawPages.push(pageData);
-
-      const nextParsed = parseRecommendations(pageData, videoId);
-      const existingIds = new Set(videos.map((v) => v.id));
-      for (const v of nextParsed.videos) {
-        if (!existingIds.has(v.id)) {
-          existingIds.add(v.id);
-          videos.push(v);
-        }
-      }
-      for (const p of nextParsed.playlists) {
-        if (!playlists.some((pl) => pl.id === p.id)) {
-          playlists.push(p);
-        }
-      }
-      continuation = findContinuation(pageData);
-    } catch {
-      break;
-    }
-  }
-
-  const finalVideos = options.excludeShorts
-    ? videos.filter((v) => !v.is_short)
-    : videos;
-
+async function fetchRelated(target, videoId, excludeShorts) {
+  const data = await fetchNext({ context: CONTEXT, ...target });
+  const { videos, playlists, tags } = parseRecommendations(data, videoId);
   return {
     success: true,
     videoId,
-    tags: parsed.tags,
-    video_count: finalVideos.length,
-    playlist_count: playlists.length,
-    videos: finalVideos,
+    videos: excludeShorts ? videos.filter((v) => !v.is_short) : videos,
     playlists,
-    continuation_token: continuation,
-    ...(includeRaw ? { raw: rawPages } : {}),
+    tags,
+    continuation_token: findContinuation(data)
   };
 }
 
@@ -838,168 +738,40 @@ function extractVideoId(raw) {
   return null;
 }
 
-export async function handleRecommendations(request, env, url, ctx = null) {
-  let rawInput = null;
-  let playlistInput = null;
-  let pages = 0;
-  let includeRaw = false;
-  let excludeShorts = false;
-  let continuation = null;
-  const isFresh = url.searchParams.get("nocache") === "1" || url.searchParams.get("fresh") === "1";
+/**
+ * GET /recommendations?videoId=      Related songs and playlists
+ * GET /recommendations?continuation= The next page of those
+ * GET /recommendations?playlistId=   Songs in a YouTube playlist
+ */
+export async function handleRecommendations(request, env, url, ctx) {
+  if (request.method !== "GET" || url.pathname !== "/recommendations") {
+    throw new HttpError(404, "Unknown recommendations route.");
+  }
+  const params = url.searchParams;
+  const continuation = params.get("continuation");
+  const playlistId = params.has("playlistId") ? extractPlaylistId(params.get("playlistId")) : null;
+  const videoId = extractVideoId(params.get("videoId"));
+  if (!continuation && !playlistId && !videoId) throw new HttpError(400, "Send a videoId, playlistId or continuation.");
 
-  if (request.method === "GET") {
-    playlistInput =
-      url.searchParams.get("playlistId") ||
-      url.searchParams.get("playlist_id") ||
-      url.searchParams.get("list");
-
-    rawInput =
-      url.searchParams.get("videoId") ||
-      url.searchParams.get("video_id") ||
-      url.searchParams.get("v") ||
-      url.searchParams.get("url");
-
-    if (!rawInput && !playlistInput && url.pathname.includes("/recommendations/")) {
-      rawInput = url.pathname.split("/recommendations/")[1];
-    }
-
-    continuation = url.searchParams.get("continuation") || url.searchParams.get("continuation_token");
-    pages = parseInt(url.searchParams.get("pages") || "0", 10);
-    includeRaw = url.searchParams.get("includeRaw") === "true";
-    excludeShorts = url.searchParams.get("excludeShorts") === "true";
-  } else if (request.method === "POST") {
-    let body;
-    try {
-      body = await request.json();
-    } catch {
-      return jsonResponse({ success: false, error: "Request body must be valid JSON" }, 400);
-    }
-
-    playlistInput = body?.playlistId ?? body?.playlist_id ?? body?.list;
-    rawInput = body?.videoId ?? body?.video_id ?? body?.v ?? body?.url;
-    continuation = body?.continuation ?? body?.continuation_token;
-    pages = body?.pages ?? 0;
-    includeRaw = body?.includeRaw === true;
-    excludeShorts = body?.excludeShorts === true;
-  } else {
-    return jsonResponse({ success: false, error: "Method not allowed. Use GET or POST." }, 405);
+  const excludeShorts = params.get("excludeShorts") === "true";
+  const cachePath = `/recommendations/v2?${new URLSearchParams({
+    id: playlistId || videoId || "", kind: playlistId ? "playlist" : "video", excludeShorts
+  })}`;
+  const cacheable = !continuation;
+  if (cacheable && !params.has("fresh")) {
+    const cached = await getAuthorizedEdgeCache(cachePath, env, url.origin);
+    if (cached) return jsonResponse(cached, 200, 900);
   }
 
-  // Handle on-demand playlist tracks fetch
-  if (playlistInput) {
-    const playlistId = extractPlaylistId(playlistInput);
-    if (!playlistId) {
-      return jsonResponse(
-        { success: false, error: "Valid playlistId is required (e.g. ?playlistId=PL12345)" },
-        400
-      );
-    }
-    try {
-      const playlistCachePath = `/recommendations/playlist?playlistId=${encodeURIComponent(playlistId)}`;
-      if (request.method === "GET" && !isFresh) {
-        const cached = await getAuthorizedEdgeCache(playlistCachePath, env, url.origin);
-        if (cached && cached.success) {
-          return jsonResponse(cached, 200, "private, max-age=1800, must-revalidate", { "X-Trove-Cache": "HIT" });
-        }
-      }
-
-      const result = await fetchPlaylistTracks(playlistId);
-      if (request.method === "GET" && result?.success) {
-        putAuthorizedEdgeCache(playlistCachePath, result, 3600, ctx, env, url.origin);
-      }
-      const cacheControl = (request.method === "GET" && !isFresh)
-        ? "private, max-age=1800, must-revalidate"
-        : "no-store";
-      return jsonResponse(result, 200, cacheControl, {
-        "X-Trove-Cache": request.method === "GET" ? (isFresh ? "BYPASS" : "MISS") : "BYPASS"
-      });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      return jsonResponse({ success: false, error: message }, 502);
-    }
-  }
-
-  // If a continuation cursor is provided, load the next page directly
-  if (continuation) {
-    try {
-      const pageData = await fetchNext({
-        context: {
-          client: {
-            clientName: "WEB",
-            clientVersion: CLIENT_VERSION,
-            hl: "en",
-            gl: "US",
-            visitorData: VISITOR_ID,
-          },
-        },
-        continuation,
-      });
-
-      const seedVideoId = extractVideoId(rawInput);
-      const parsed = parseRecommendations(pageData, seedVideoId);
-      const nextContinuation = findContinuation(pageData);
-      const finalVideos = excludeShorts
-        ? parsed.videos.filter((v) => !v.is_short)
-        : parsed.videos;
-
-      return jsonResponse(
-        {
-          success: true,
-          videoId: seedVideoId || null,
-          is_continuation: true,
-          video_count: finalVideos.length,
-          playlist_count: parsed.playlists.length,
-          videos: finalVideos,
-          playlists: parsed.playlists,
-          tags: parsed.tags,
-          continuation_token: nextContinuation,
-        },
-        200,
-        "no-store"
-      );
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      return jsonResponse({ success: false, error: message }, 502);
-    }
-  }
-
-  const videoId = extractVideoId(rawInput);
-  if (!videoId) {
-    return jsonResponse(
-      {
-        success: false,
-        error: "Valid 11-character videoId or YouTube URL is required (e.g. ?videoId=dQw4w9WgXcQ)",
-      },
-      400
-    );
-  }
-
+  let result;
   try {
-    const safePages = Number.isFinite(pages) ? Math.max(0, pages) : 0;
-    const videoCachePath =
-      `/recommendations/video?videoId=${encodeURIComponent(videoId)}` +
-      `&pages=${safePages}&excludeShorts=${excludeShorts ? "1" : "0"}&includeRaw=${includeRaw ? "1" : "0"}`;
-
-    if (request.method === "GET" && !isFresh) {
-      const cached = await getAuthorizedEdgeCache(videoCachePath, env, url.origin);
-      if (cached && cached.success) {
-        return jsonResponse(cached, 200, "private, max-age=900, must-revalidate", { "X-Trove-Cache": "HIT" });
-      }
-    }
-
-    const result = await runExtractor(videoId, pages, includeRaw, { excludeShorts });
-    if (request.method === "GET" && result?.success) {
-      putAuthorizedEdgeCache(videoCachePath, result, 3600, ctx, env, url.origin);
-    }
-    const cacheControl = (request.method === "GET" && !isFresh)
-      ? "private, max-age=900, must-revalidate"
-      : "no-store";
-
-    return jsonResponse(result, 200, cacheControl, {
-      "X-Trove-Cache": request.method === "GET" ? (isFresh ? "BYPASS" : "MISS") : "BYPASS"
-    });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    return jsonResponse({ success: false, error: message }, 502);
+    if (continuation) result = await fetchRelated({ continuation: str(continuation, 8000) }, videoId, excludeShorts);
+    else if (playlistId) result = await fetchPlaylistTracks(playlistId);
+    else result = await fetchRelated({ videoId }, videoId, excludeShorts);
+  } catch (err) {
+    console.warn("YouTube request failed:", err);
+    throw new HttpError(502, "YouTube did not answer. Try again.");
   }
+  if (cacheable) putAuthorizedEdgeCache(cachePath, result, 3600, ctx, env, url.origin);
+  return jsonResponse(result, 200, cacheable ? 900 : 0);
 }

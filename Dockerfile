@@ -1,38 +1,36 @@
-FROM mwader/static-ffmpeg:6.1 AS ffmpeg-source
+FROM mwader/static-ffmpeg:6.1 AS ffmpeg
 
 FROM python:3.11-slim-bookworm
 
-ENV DEBIAN_FRONTEND=noninteractive \
-    PIP_NO_CACHE_DIR=1 \
-    PYTHONUNBUFFERED=1
+ENV PIP_NO_CACHE_DIR=1 PYTHONUNBUFFERED=1
 
-# Copy static ffmpeg and ffprobe binaries (avoids pulling 100+ Debian shared library packages)
-COPY --from=ffmpeg-source /ffmpeg /ffprobe /usr/local/bin/
+COPY --from=ffmpeg /ffmpeg /ffprobe /usr/local/bin/
 
-# Minimal system deps: git (for actions/checkout), curl, ca-certificates, unzip
+# git is needed by actions/checkout
 RUN apt-get update \
  && apt-get install -y --no-install-recommends curl ca-certificates git unzip \
- && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
+ && rm -rf /var/lib/apt/lists/*
 
-# Deno (JS runtime used by yt-dlp for YouTube challenge solving)
-RUN curl -fsSL https://github.com/denoland/deno/releases/latest/download/deno-x86_64-unknown-linux-gnu.zip -o /tmp/deno.zip \
- && unzip -q /tmp/deno.zip -d /usr/local/bin \
- && chmod +x /usr/local/bin/deno \
- && rm /tmp/deno.zip \
- && deno --version
+# Pinned tools. To update one, change its version and its checksum together.
+#   deno       runs YouTube's player challenges for yt-dlp
+#   wireproxy  exposes a WireGuard (WARP) profile as a SOCKS5 proxy
+#   wgcf       creates WARP profiles
+RUN set -eu; cd /tmp; \
+    curl -fsSLo deno.zip https://github.com/denoland/deno/releases/download/v2.9.10/deno-x86_64-unknown-linux-gnu.zip; \
+    curl -fsSLo wireproxy.tgz https://github.com/pufferffish/wireproxy/releases/download/v1.1.3/wireproxy_linux_amd64.tar.gz; \
+    curl -fsSLo wgcf https://github.com/ViRb3/wgcf/releases/download/v2.3.1/wgcf_2.3.1_linux_amd64; \
+    echo "8ce63c0f2940d01c56d01c24669876398f2308ace98791f0648e882e09cb2b63  deno.zip" > sums; \
+    echo "e88c1d090740373fc606c1bafd81d9a5eadc642cce5667616e20e9d7a444f51c  wireproxy.tgz" >> sums; \
+    echo "4fb7a136aa470ece11d17949c7db07b040ec9c604742dc8680bcf1889f85d0c8  wgcf" >> sums; \
+    sha256sum -c sums; \
+    unzip -q deno.zip -d /usr/local/bin; \
+    tar -xzf wireproxy.tgz -C /usr/local/bin wireproxy; \
+    install -m 755 wgcf /usr/local/bin/wgcf; \
+    chmod 755 /usr/local/bin/deno /usr/local/bin/wireproxy; \
+    rm -f deno.zip wireproxy.tgz wgcf sums; \
+    deno --version
 
-# wireproxy: single static binary that turns a WireGuard (WARP) config into a SOCKS5 proxy
-RUN curl -fsSL https://github.com/pufferffish/wireproxy/releases/latest/download/wireproxy_linux_amd64.tar.gz \
-    | tar -xz -C /usr/local/bin wireproxy \
- && chmod +x /usr/local/bin/wireproxy
-
-# wgcf: auto-generates Cloudflare WARP account & WireGuard configs
-RUN curl -fsSL https://github.com/ViRb3/wgcf/releases/download/v2.3.1/wgcf_2.3.1_linux_amd64 -o /usr/local/bin/wgcf \
- && chmod +x /usr/local/bin/wgcf
-
-# Python deps: yt-dlp[default] pulls in yt-dlp-ejs (the EJS solver)
-RUN pip install --no-cache-dir -U "yt-dlp[default]" huggingface_hub requests PySocks mutagen \
- && find /usr/local/lib/python3.11 -name '__pycache__' -exec rm -rf {} + 2>/dev/null || true \
- && yt-dlp --version && ffmpeg -version && hf --help >/dev/null
+COPY requirements.txt /tmp/requirements.txt
+RUN pip install -r /tmp/requirements.txt && yt-dlp --version && ffmpeg -version
 
 WORKDIR /work

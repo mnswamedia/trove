@@ -1,0 +1,148 @@
+@import "@fontsource-variable/plus-jakarta-sans/wght.css";
+@import "@fontsource-variable/jetbrains-mono/wght.css";
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+  --page: 251 249 246;
+  --surface: 255 255 255;
+  --raised: 255 255 255;
+  --subtle: 250 247 244;
+  --hover: 246 241 236;
+  --active: 244 238 231;
+  --line: 234 224 213;
+  --field: 255 255 255;
+  --field-line: 198 172 143;
+  --ink: 10 9 8;
+  --heading: 34 51 59;
+  --muted: 94 80 63;
+  --faint: 125 112 97;
+  --accent: 34 51 59;
+  --primary: 34 51 59;
+  --on-primary: 255 255 255;
+  --track: 234 224 213;
+  --like: 225 29 72;
+  --good: 4 120 87;
+  --busy: 180 83 9;
+  --bad: 190 18 60;
+}
+
+.dark {
+  color-scheme: dark;
+  --page: 14 17 22;
+  --surface: 21 24 31;
+  --raised: 25 29 38;
+  --subtle: 28 32 42;
+  --hover: 36 42 56;
+  --active: 32 39 54;
+  --line: 38 44 56;
+  --field: 26 30 38;
+  --field-line: 53 60 77;
+  --ink: 243 244 246;
+  --heading: 255 255 255;
+  --muted: 154 164 178;
+  --faint: 134 145 162;
+  --accent: 198 172 143;
+  --primary: 243 244 246;
+  --on-primary: 14 17 22;
+  --track: 43 50 64;
+  --like: 251 113 133;
+  --good: 52 211 153;
+  --busy: 251 191 36;
+  --bad: 251 113 133;
+}
+
+@layer base {
+  html, body { @apply h-full overflow-hidden bg-page text-ink antialiased; overscroll-behavior: none; }
+  body { -webkit-tap-highlight-color: transparent; }
+  :focus-visible { @apply outline outline-2 outline-offset-2 outline-accent; }
+  button { touch-action: manipulation; }
+  [hidden] { display: none !important; }
+  dialog { @apply m-0 h-auto w-auto max-w-none bg-transparent p-0 text-ink; max-height: none; }
+  [popover] { @apply m-0 border-0 bg-transparent p-0 text-ink; inset: auto; }
+}
+
+@layer components {
+  .icon { @apply shrink-0; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .icon.filled { fill: currentColor; }
+
+  .btn { @apply inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-xl border border-field-line bg-field px-3.5 text-xs font-semibold text-muted transition-colors hover:bg-hover disabled:pointer-events-none disabled:opacity-50; }
+  .btn-tool { @apply btn min-h-[32px] rounded-lg px-2.5 text-heading shadow-sm; }
+  .btn-primary { @apply border-primary bg-primary text-on-primary hover:bg-primary/90; }
+  .btn-danger { @apply border-bad/40 text-bad; }
+  .btn-tool[aria-pressed="true"] { @apply border-accent bg-active; }
+  .btn-icon { @apply inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-hover hover:text-ink disabled:opacity-40; }
+  .btn-icon[aria-pressed="true"] { @apply text-accent; }
+  .like[aria-pressed="true"] { @apply text-like; }
+  .like[aria-pressed="true"] .icon { fill: currentColor; }
+
+  .pill { @apply inline-flex shrink-0 items-center gap-1 rounded-md bg-subtle px-1.5 py-0.5 font-mono text-[10px] font-semibold text-muted; }
+  .section-title { @apply text-xs font-bold uppercase tracking-wider text-heading; }
+  .hint { @apply text-[11px] leading-snug text-faint; }
+  .label { @apply text-xs font-semibold text-heading; }
+  .input { @apply w-full rounded-xl border border-field-line bg-field px-3 py-2 text-base text-ink placeholder:text-faint focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 sm:text-xs; }
+  .card { @apply rounded-xl border border-line bg-subtle; }
+  .notice { @apply rounded-xl border border-bad/30 bg-bad/10 p-3 text-xs text-bad; }
+
+  .menu { @apply min-w-[11rem] rounded-xl border border-line bg-raised py-1.5 text-xs shadow-xl; }
+  .menu-title { @apply px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-faint; }
+  .menu-item { @apply flex w-full items-center gap-2.5 px-3 py-2 text-left font-medium text-heading hover:bg-hover focus-visible:bg-hover focus-visible:outline-none; }
+  .menu-item .check { @apply invisible ml-auto h-3.5 w-3.5; }
+  .menu-item[aria-checked="true"] .check { @apply visible; }
+
+  .tabs { @apply flex shrink-0 gap-1 rounded-xl border border-line bg-subtle p-1; }
+  .tab { @apply inline-flex min-h-[32px] flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-semibold text-muted transition-colors hover:text-ink; }
+  .tab[aria-selected="true"], .tab[aria-pressed="true"] { @apply bg-raised text-heading shadow-sm; }
+  .dark .tab[aria-selected="true"], .dark .tab[aria-pressed="true"] { @apply bg-hover; }
+
+  /* Rows of a virtual list all have the same height (see ROW_HEIGHT in ui/track-row.js). */
+  .row { @apply absolute inset-x-0 top-0 h-14 overflow-hidden border-b border-line/60 bg-subtle; touch-action: pan-y; }
+  .row-body { @apply flex h-full items-center gap-2 border-l-4 border-l-transparent bg-surface pl-2 pr-1 transition-colors sm:pl-3 sm:pr-2; }
+  .row:hover .row-body { @apply bg-hover; }
+  .row.is-current .row-body { @apply border-l-accent bg-active; }
+  .row-cover { @apply relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line/60 bg-subtle text-muted; }
+  .row-cover img { @apply absolute inset-0 h-full w-full object-cover; }
+
+  .sheet { @apply fixed inset-x-0 bottom-0 top-auto mx-auto flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl border border-line bg-surface shadow-2xl sm:bottom-4 sm:max-h-[86dvh] sm:rounded-2xl; }
+  .sheet-top { @apply bottom-auto top-0 rounded-b-3xl rounded-t-none sm:top-4 sm:rounded-2xl; }
+  .sheet-full { @apply bottom-0 top-0 h-[100dvh] max-h-none max-w-none rounded-none border-0 bg-page sm:bottom-0 sm:max-h-none sm:rounded-none; }
+  .sheet:not([open]) { display: none; }
+  .sheet-head { @apply relative flex shrink-0 items-center gap-3 border-b border-line px-4 pb-3 pt-5 sm:px-6 sm:pt-4; touch-action: none; }
+  .sheet-head::before { content: ""; @apply absolute left-1/2 top-2 h-1 w-10 -translate-x-1/2 rounded-full bg-track sm:hidden; }
+  .sheet-top .sheet-head::before { content: none; }
+  .sheet-icon { @apply flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-subtle text-muted; }
+  .sheet-title { @apply truncate text-sm font-bold text-heading sm:text-base; }
+  .sheet-body { @apply min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6; padding-bottom: max(1rem, env(safe-area-inset-bottom)); }
+
+  input[type="range"].slider { @apply h-6 w-full cursor-pointer appearance-none bg-transparent; --fill: 0%; }
+  .slider::-webkit-slider-runnable-track { @apply h-1.5 rounded-full; background: linear-gradient(to right, rgb(var(--accent)) var(--fill), rgb(var(--track)) var(--fill)); }
+  .slider::-moz-range-track { @apply h-1.5 rounded-full bg-track; }
+  .slider::-moz-range-progress { @apply h-1.5 rounded-full bg-accent; }
+  .slider::-webkit-slider-thumb { @apply -mt-[5px] h-4 w-4 appearance-none rounded-full bg-accent shadow; }
+  .slider::-moz-range-thumb { @apply h-4 w-4 rounded-full border-0 bg-accent; }
+  .slider-vertical { writing-mode: vertical-lr; direction: rtl; @apply w-6 cursor-pointer; accent-color: rgb(var(--accent)); }
+
+  .no-scrollbar { scrollbar-width: none; }
+  .no-scrollbar::-webkit-scrollbar { display: none; }
+  .fade-y { mask-image: linear-gradient(transparent, #000 10%, #000 88%, transparent); }
+
+  .lyric { @apply block w-full rounded-lg px-2 py-1.5 text-center text-base font-medium leading-relaxed text-muted opacity-60 transition-opacity duration-200 sm:text-lg; }
+  .lyric.is-now { @apply font-bold text-heading opacity-100; }
+  .lyric small { @apply block text-sm font-normal opacity-80; }
+}
+
+::backdrop { background: rgb(10 15 20 / 0.5); }
+.sheet::backdrop { animation: fade-in 0.2s ease-out; transition: opacity 0.18s; }
+.sheet[data-closing]::backdrop { opacity: 0; }
+.sheet-full::backdrop { background: transparent; }
+[popover]:popover-open { animation: fade-in 0.12s ease-out; }
+[popover]::backdrop { background: transparent; }
+
+@keyframes fade-in { from { opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after, ::backdrop { animation-duration: 1ms !important; transition-duration: 1ms !important; }
+  .animate-spin { animation-duration: 2s !important; }
+}

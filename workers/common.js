@@ -6,9 +6,9 @@
 export function corsHeaders() {
   return {
     "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-API-Key, X-Gemini-Key, X-GitHub-Token",
-    "Access-Control-Expose-Headers": "X-Trove-Cache",
+    "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization",
+    "Access-Control-Expose-Headers": "X-Next-Cursor",
     "Access-Control-Max-Age": "86400"
   };
 }
@@ -20,46 +20,43 @@ export function handleCors() {
   });
 }
 
-function sanitizeCacheControl(cacheControl, status) {
-  if (status >= 400) {
-    return "no-store";
-  }
-  if (typeof cacheControl === "number") {
-    return cacheControl > 0
-      ? `private, max-age=${Math.round(cacheControl * 3600)}, must-revalidate`
-      : "no-store";
-  }
-  const raw = String(cacheControl || "no-store").trim();
-  if (!raw || raw.toLowerCase() === "no-store") {
-    return "no-store";
-  }
-  let sanitized = raw
-    .replace(/\bpublic\b,?\s*/gi, "")
-    .replace(/\bs-maxage=\d+\b,?\s*/gi, "")
-    .trim()
-    .replace(/^,+|,+$/g, "")
-    .replace(/,\s*,/g, ",");
-  if (!/\bprivate\b/i.test(sanitized)) {
-    sanitized = sanitized ? `private, ${sanitized}` : "private";
-  }
-  return sanitized;
-}
-
-export function jsonResponse(data, status = 200, cacheControl = "no-store", extraHeaders = {}) {
-  const headers = {
-    "Content-Type": "application/json; charset=utf-8",
-    "Cache-Control": sanitizeCacheControl(cacheControl, status),
-    "Vary": "Authorization, X-API-Key",
-    "X-Content-Type-Options": "nosniff",
-    ...corsHeaders(),
-    ...extraHeaders
-  };
-
+/** Answers are private to the user. `maxAge` is in seconds; 0 means "do not store". */
+export function jsonResponse(data, status = 200, maxAge = 0, extraHeaders = {}) {
+  const cacheable = maxAge > 0 && status < 400;
   return new Response(JSON.stringify(data), {
     status,
-    headers
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": cacheable ? `private, max-age=${maxAge}` : "no-store",
+      "Vary": "Authorization",
+      "X-Content-Type-Options": "nosniff",
+      ...corsHeaders(),
+      ...extraHeaders
+    }
   });
 }
+
+/** An error with a message that is safe to show to the user. */
+export class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const MAX_BODY_BYTES = 1024 * 1024;
+
+export async function readJson(request) {
+  const text = await request.text();
+  if (text.length > MAX_BODY_BYTES) throw new HttpError(413, "Request is too large.");
+  try {
+    const body = JSON.parse(text);
+    if (body && typeof body === "object") return body;
+  } catch (_) {}
+  throw new HttpError(400, "Request body must be a JSON object.");
+}
+
+export const str = (value, max = 500) => String(value ?? "").trim().slice(0, max);
 
 function getConfiguredSecret(env) {
   const raw = env?.API_KEY || env?.CF_WORKER_TOKEN || env?.WORKER_TOKEN || env?.TOKEN || "";
@@ -89,62 +86,18 @@ export async function timingSafeStringEqual(a, b) {
   return diff === 0;
 }
 
-export function extractSuppliedToken(request) {
-  const authHeader = (request.headers.get("Authorization") || "").trim();
-  const apiKeyHeader = (request.headers.get("X-API-Key") || "").trim();
-
-  let bearerToken = "";
-  if (authHeader) {
-    const m = authHeader.match(/^Bearer\s+(.+)$/i);
-    if (m && m[1]) {
-      bearerToken = m[1].trim();
-    }
-  }
-  return { bearerToken, apiKeyHeader, supplied: bearerToken || apiKeyHeader };
+export function bearerToken(request) {
+  const match = (request.headers.get("Authorization") || "").match(/^Bearer\s+(.+)$/i);
+  return match ? match[1].trim() : "";
 }
 
-export async function verifyAuth(request, env) {
-  const authSecret = getConfiguredSecret(env);
-  // Fail-closed: refuse all requests unless a Worker secret is configured
-  if (!authSecret) {
-    return {
-      ok: false,
-      misconfigured: true,
-      reason: "Server authentication secret (API_KEY) is not configured in Cloudflare Worker secrets."
-    };
+/** Every route needs the API key. With no key configured, everything is refused. */
+export async function requireApiKey(request, env) {
+  const secret = getConfiguredSecret(env);
+  if (!secret) throw new HttpError(503, "The API_KEY secret is not set on the Worker.");
+  if (!(await timingSafeStringEqual(bearerToken(request), secret))) {
+    throw new HttpError(401, "Invalid or missing API key.");
   }
-
-  const { bearerToken, apiKeyHeader, supplied } = extractSuppliedToken(request);
-  if (!supplied) {
-    const url = new URL(request.url);
-    const hasQueryToken = url.searchParams.has("token") || url.searchParams.has("key") || url.searchParams.has("apiKey");
-    return {
-      ok: false,
-      misconfigured: false,
-      reason: hasQueryToken
-        ? "Query parameter authentication (?token=) is disabled. Send your key in Authorization: Bearer or X-API-Key header."
-        : "Missing authentication key. Provide Authorization: Bearer <key> or X-API-Key header."
-    };
-  }
-
-  const bearerOrPrimaryOk = await timingSafeStringEqual(supplied, authSecret);
-  if (!bearerOrPrimaryOk) {
-    return { ok: false, misconfigured: false, reason: "Invalid API key." };
-  }
-
-  if (bearerToken && apiKeyHeader) {
-    const apiKeyOk = await timingSafeStringEqual(apiKeyHeader, authSecret);
-    if (!apiKeyOk) {
-      return { ok: false, misconfigured: false, reason: "Invalid X-API-Key header." };
-    }
-  }
-
-  return { ok: true, misconfigured: false };
-}
-
-export async function checkAuth(request, env) {
-  const res = await verifyAuth(request, env);
-  return res.ok;
 }
 
 async function getEdgeCacheNamespace(env) {

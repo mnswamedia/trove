@@ -1,0 +1,28 @@
+{
+  "name": "trove",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "lint": "eslint .",
+    "test": "node --test --disable-warning=ExperimentalWarning 'tests/unit/*.test.js' 'tests/worker/*.test.js'",
+    "test:e2e": "playwright test",
+    "worker:migrate": "cd workers && npx wrangler@4 d1 migrations apply trove-db --remote",
+    "worker:deploy": "npm run worker:migrate && cd workers && npx wrangler@4 deploy"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.66.1",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1",
+    "lucide-static": "^1.96.0",
+    "postcss": "^8.5.35",
+    "tailwindcss": "^3.4.19",
+    "vite": "^8.4.5"
+  },
+  "dependencies": {
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "@fontsource-variable/plus-jakarta-sans": "^5.3.1"
+  }
+}

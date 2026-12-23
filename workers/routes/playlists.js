@@ -1,116 +1,113 @@
 /**
- * Route Handler: Playlists & Queue (/playlists/*)
+ * Playlists, liked songs and the queue.
+ *
+ * GET  /playlists       Everything the user has.
+ * POST /playlists/sync  Apply a list of small changes, then return everything.
+ *
+ * Clients send changes ("add these songs"), never whole lists, so two devices or an ingest run can
+ * edit the same playlist without undoing each other. Each change has an ID and is applied once,
+ * however often it is sent.
  */
+import { HttpError, jsonResponse, readJson, str } from "../common.js";
 
-import { jsonResponse } from "../common.js";
-import { ensureSchema } from "../db.js";
+export const QUEUE_ID = "_queue";
+export const FAVORITES_ID = "_favorites";
+const BUILT_IN = { [QUEUE_ID]: "Queue", [FAVORITES_ID]: "Liked Songs" };
+const MAX_OPS = 200;
+const EXISTS = "EXISTS (SELECT 1 FROM playlists WHERE id = ?1 AND deleted_at IS NULL)";
 
-export async function handlePlaylists(request, env, url) {
-  if (!env || !env.DB) {
-    return jsonResponse({
-      success: false,
-      error: "D1 database binding 'DB' is missing. Please bind your D1 database in Cloudflare Worker settings."
-    }, 500);
-  }
-
-  try {
-    await ensureSchema(env.DB);
-  } catch (err) {
-    return jsonResponse({ success: false, error: "Database schema error: " + err.message }, 500);
-  }
-
-  const pathParts = url.pathname.replace(/^\/+|\/+$/g, "").split("/");
-  // pathParts[0] === 'playlists'
-  const playlistId = pathParts.length > 1 ? decodeURIComponent(pathParts.slice(1).join("/")) : null;
-
-  // 1. GET /playlists (List all playlists & active queue)
-  if (request.method === "GET" && !playlistId) {
-    try {
-      const { results } = await env.DB.prepare(
-        "SELECT id, name, items, updated_at FROM playlists ORDER BY updated_at DESC"
-      ).all();
-
-      const playlists = (results || []).map(r => ({
-        id: r.id,
-        name: r.name,
-        items: JSON.parse(r.items || "[]"),
-        updatedAt: r.updated_at
-      }));
-
-      return jsonResponse({ success: true, count: playlists.length, playlists });
-    } catch (err) {
-      return jsonResponse({ success: false, error: err.message }, 500);
-    }
-  }
-
-  // 2. GET /playlists/:id (Get single playlist by ID)
-  if (request.method === "GET" && playlistId) {
-    try {
-      const row = await env.DB.prepare(
-        "SELECT id, name, items, updated_at FROM playlists WHERE id = ?"
-      ).bind(playlistId).first();
-
-      if (!row) {
-        return jsonResponse({ success: false, error: "Playlist not found" }, 404);
-      }
-
-      return jsonResponse({
-        success: true,
-        playlist: {
-          id: row.id,
-          name: row.name,
-          items: JSON.parse(row.items || "[]"),
-          updatedAt: row.updated_at
-        }
-      });
-    } catch (err) {
-      return jsonResponse({ success: false, error: err.message }, 500);
-    }
-  }
-
-  // 3. POST /playlists or PUT /playlists/:id (Create or update playlist)
-  if (request.method === "POST" || request.method === "PUT") {
-    try {
-      const body = await request.json();
-      const id = (playlistId || body.id || "").trim();
-      const name = (body.name || (id === "_queue" ? "Active Queue" : "Untitled Playlist")).trim();
-      const items = Array.isArray(body.items) ? body.items : [];
-
-      if (!id) {
-        return jsonResponse({ success: false, error: "Missing playlist 'id'" }, 400);
-      }
-
-      const itemsJson = JSON.stringify(items);
-      const updatedAt = Date.now();
-
-      await env.DB.prepare(`
-        INSERT INTO playlists (id, name, items, updated_at)
-        VALUES (?, ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET
-          name = excluded.name,
-          items = excluded.items,
-          updated_at = excluded.updated_at
-      `).bind(id, name, itemsJson, updatedAt).run();
-
-      return jsonResponse({
-        success: true,
-        playlist: { id, name, items, updatedAt }
-      }, 200);
-    } catch (err) {
-      return jsonResponse({ success: false, error: err.message }, 500);
-    }
-  }
-
-  // 4. DELETE /playlists/:id (Delete a playlist)
-  if (request.method === "DELETE" && playlistId) {
-    try {
-      await env.DB.prepare("DELETE FROM playlists WHERE id = ?").bind(playlistId).run();
-      return jsonResponse({ success: true, deletedId: playlistId });
-    } catch (err) {
-      return jsonResponse({ success: false, error: err.message }, 500);
-    }
-  }
-
-  return jsonResponse({ success: false, error: "Playlists route not found" }, 404);
+function cleanItems(items) {
+  if (!Array.isArray(items)) throw new HttpError(400, "'items' must be a list.");
+  return items.map((item) => ({ ...item, path: str(item?.path, 1000) })).filter((item) => item.path);
 }
 
+/** Append songs, ignoring ones already in the playlist and playlists that were deleted. */
+export function addItems(db, playlistId, items) {
+  return db.prepare(`
+    INSERT OR IGNORE INTO playlist_items (playlist_id, path, position, data_json)
+    SELECT ?1, json_extract(value, '$.path'),
+           key + 1 + (SELECT COALESCE(MAX(position), -1) FROM playlist_items WHERE playlist_id = ?1),
+           value
+    FROM json_each(?2) WHERE ${EXISTS}
+  `).bind(playlistId, JSON.stringify(cleanItems(items)));
+}
+
+export function createPlaylist(db, id, name, now) {
+  return db.prepare("INSERT OR IGNORE INTO playlists (id, name, updated_at) VALUES (?, ?, ?)").bind(id, name, now);
+}
+
+function statementsFor(db, op, now) {
+  const id = str(op.playlistId, 100);
+  if (!id) throw new HttpError(400, "Each change needs a 'playlistId'.");
+  const builtIn = BUILT_IN[id] ? [createPlaylist(db, id, BUILT_IN[id], now)] : [];
+  const clear = db.prepare("DELETE FROM playlist_items WHERE playlist_id = ?").bind(id);
+  const paths = () => JSON.stringify((op.paths || []).map(String));
+
+  switch (op.type) {
+    case "save":
+      return [db.prepare(`
+        INSERT INTO playlists (id, name, updated_at) VALUES (?1, ?2, ?3)
+        ON CONFLICT(id) DO UPDATE SET name = ?2, updated_at = ?3 WHERE deleted_at IS NULL
+      `).bind(id, str(op.name, 200) || "Untitled", now)];
+    case "delete":
+      return [db.prepare("UPDATE playlists SET deleted_at = ? WHERE id = ?").bind(now, id), clear];
+    case "add":
+      return [...builtIn, addItems(db, id, op.items)];
+    case "remove":
+      return [db.prepare(`
+        DELETE FROM playlist_items WHERE playlist_id = ? AND path IN (SELECT value FROM json_each(?))
+      `).bind(id, paths())];
+    case "order": // songs this device did not know about stay at the end
+      return [db.prepare(`
+        UPDATE playlist_items
+        SET position = COALESCE((SELECT key FROM json_each(?2) WHERE value = playlist_items.path), 1000000 + position)
+        WHERE playlist_id = ?1
+      `).bind(id, paths())];
+    case "set":
+      return [...builtIn, clear, addItems(db, id, op.items)];
+    default:
+      throw new HttpError(400, `Unknown change type '${str(op.type, 40)}'.`);
+  }
+}
+
+async function applyOps(db, ops) {
+  if (!Array.isArray(ops) || ops.length > MAX_OPS) throw new HttpError(400, `Send a list of up to ${MAX_OPS} changes.`);
+  if (ops.some((op) => !op?.id)) throw new HttpError(400, "Each change needs an 'id'.");
+  if (!ops.length) return;
+
+  const { results } = await db.prepare("SELECT id FROM sync_ops WHERE id IN (SELECT value FROM json_each(?))")
+    .bind(JSON.stringify(ops.map((op) => String(op.id)))).all();
+  const applied = new Set(results.map((row) => row.id));
+  const now = Date.now();
+  const statements = [];
+  for (const op of ops) {
+    if (applied.has(String(op.id))) continue;
+    applied.add(String(op.id));
+    statements.push(
+      db.prepare("INSERT INTO sync_ops (id, applied_at) VALUES (?, ?)").bind(String(op.id), now),
+      ...statementsFor(db, op, now)
+    );
+  }
+  if (statements.length) await db.batch(statements); // all or nothing
+}
+
+async function snapshot(db) {
+  const [playlists, items] = await db.batch([
+    db.prepare("SELECT id, name, updated_at FROM playlists WHERE deleted_at IS NULL ORDER BY updated_at DESC"),
+    db.prepare("SELECT playlist_id, path, data_json FROM playlist_items ORDER BY playlist_id, position")
+  ]);
+  const byId = new Map(playlists.results.map((p) => [p.id, { id: p.id, name: p.name, updatedAt: p.updated_at, items: [] }]));
+  for (const row of items.results) {
+    byId.get(row.playlist_id)?.items.push({ ...JSON.parse(row.data_json), path: row.path });
+  }
+  return jsonResponse({ success: true, playlists: [...byId.values()] });
+}
+
+export async function handlePlaylists(request, env, url) {
+  if (request.method === "POST" && url.pathname === "/playlists/sync") {
+    await applyOps(env.DB, (await readJson(request)).ops);
+    return snapshot(env.DB);
+  }
+  if (request.method === "GET" && url.pathname === "/playlists") return snapshot(env.DB);
+  throw new HttpError(404, "Unknown playlists route.");
+}

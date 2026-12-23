@@ -1,0 +1,115 @@
+# Trove
+
+A personal music and video library that runs in the browser. Songs are stored in a private Hugging Face bucket, and new ones are downloaded from YouTube on request.
+
+## How it fits together
+
+| Part | Runs on | Code |
+| --- | --- | --- |
+| Web app (installable, works offline) | GitHub Pages | `index.html`, `src/`, `public/` |
+| API: downloads, playlists, lyrics, recommendations, statistics | Cloudflare Worker with a D1 database | `workers/` |
+| Downloader | GitHub Actions, in a Docker image | `scripts/`, `Dockerfile` |
+| Files | Hugging Face bucket | |
+
+- **Playing a song:** the app asks the Worker for a link. The Worker gets one from Hugging Face that works for about an hour, and the song then goes straight from Hugging Face to the device. No audio passes through Cloudflare.
+- **Downloading:** the app asks the Worker, the Worker starts the `ingest.yml` workflow, and the workflow uploads the files and reports progress back to the Worker. Each run gets its own token, which stops working when the run ends. The runner uses it to collect the Hugging Face token, which works only once per run.
+- **Playlists, likes and the queue:** every edit is a small change with an ID. It applies on the device at once and is sent to the Worker when there is a connection.
+
+### What is in the bucket
+
+| Path | Content |
+| --- | --- |
+| `*.m4a`, `*.mp4` | The songs and videos |
+| `downloads.json` | The manifest: title, artist, length, loudness and cover of every file |
+| `covers/`, `metadata/` | One image and one JSON file per song |
+| `backups/` | The last 10 versions of the manifest |
+| `ingests/`, `all_songs.txt` | Run reports and the list of videos already downloaded |
+
+The app hides everything except the songs and your own files.
+
+## Keys
+
+All keys are secrets of the Cloudflare Worker. Nothing else stores them.
+
+| Secret | Purpose |
+| --- | --- |
+| `API_KEY` | Your password for the app. Use a long random string: `openssl rand -hex 32` |
+| `HF_TOKEN` | Hugging Face token with read and write access to the bucket, and to nothing else |
+| `GH_TOKEN` | Starts downloads. A fine-grained GitHub token for this repository with "Actions: read and write" |
+| `GEMINI_API_KEY` | Optional, for AI lyrics |
+
+On each device you enter only the `API_KEY`. Anyone who has it can use your library, so treat it like a password. To lock out a lost device, set a new `API_KEY`.
+
+## Setup
+
+Set up the parts in this order, because the app needs the Worker.
+
+### 1. Worker
+
+Create a private Hugging Face bucket and put its name in `workers/wrangler.toml` as `HF_BUCKET`. Then:
+
+```bash
+npm run worker:deploy                      # creates or updates the tables, then deploys
+cd workers
+npx wrangler@4 secret put API_KEY
+npx wrangler@4 secret put HF_TOKEN
+npx wrangler@4 secret put GH_TOKEN
+npx wrangler@4 secret put GEMINI_API_KEY   # optional
+```
+
+You can also add the secrets in the Cloudflare dashboard, under the Worker's **Settings > Variables and Secrets**. If your repository is not `mnswamedia/trove`, also set `GH_OWNER` and `GH_REPO`.
+
+### 2. GitHub repository
+
+Under **Settings > Pages**, set the source to **GitHub Actions**. Run the **Build Ingest Image** workflow once. No keys are needed here. These settings are optional, under **Settings > Secrets and variables > Actions**:
+
+| Name | Kind | Purpose |
+| --- | --- | --- |
+| `TROVE_WORKER_URL` | Variable | The Worker's address, built into the app so that new devices only need the API key |
+| `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | Secrets | Deploy the Worker on every push. The API token needs edit access to Workers and D1 |
+| `WARP_WG_CONF` | Secret | A WireGuard profile to use instead of a generated one |
+
+### 3. App
+
+Open the site, go to **Settings**, enter the API key (and the Worker address, if it is empty) and press **Save and check**.
+
+## Development
+
+You need Node 22 and, for the downloader, Python 3.11 with ffmpeg.
+
+```bash
+npm ci
+npm run dev        # the app, without the service worker
+npm run lint
+npm test           # queue, sync, library and Worker tests
+npm run test:e2e   # the built app in Chrome, with stand-ins for Hugging Face and YouTube
+
+pip install -r requirements.txt pytest ruff
+ruff check scripts tests && pytest
+```
+
+A push to `main` runs all of these and publishes `dist/` only if they pass.
+
+### Where things are in `src/`
+
+| Folder | Content |
+| --- | --- |
+| `lib/` | Building blocks without app knowledge: elements, sheets, gestures, the virtual list |
+| `services/` | Data: settings, storage, library, playlists and sync, offline songs, downloads |
+| `player/` | `play-queue.js` picks the next song, `engine.js` makes the sound, `effects.js` is the equalizer, `player.js` connects them |
+| `ui/` | One file per screen or panel |
+| `sw.js` | Service worker. The build adds the version and the file list |
+
+Rules that keep it simple:
+
+- Create elements with `el()`, never with `innerHTML`. Song names come from outside.
+- Colours have names (`text-muted`, `bg-surface`). Their light and dark values are at the top of `styles.css`.
+- Panels use `createSheet()`, which handles Back, Escape, focus and swiping.
+- To change the database, add a file to `workers/migrations/`. Do not edit an existing one.
+
+## When something goes wrong
+
+- **The manifest is damaged or missing songs:** in the app, open **Settings** and press **Rebuild** next to **Song list**. It rebuilds `downloads.json` from the files. You can also copy a file from `backups/` over it.
+- **Downloads fail for every song:** YouTube has probably changed. Merge the open Dependabot update for `yt-dlp`, which rebuilds the image.
+- **"Database is out of date":** run `npm run worker:migrate`.
+- **A run seems stuck:** open **Activity** and press **Close stuck run**. This only marks it as failed. Cancel the job itself on GitHub.

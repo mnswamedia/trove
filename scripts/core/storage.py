@@ -1,266 +1,224 @@
-"""
-Hugging Face Storage Bucket client for Trove.
-Handles bidirectional syncing of media files, metadata JSONs, covers,
-the downloads.json manifest, and the all_songs.txt download archive ledger.
-"""
+"""Hugging Face bucket access: media, the downloads.json manifest and the all_songs.txt ledger."""
 
-import os
 import json
-import time
-import shutil
 import tempfile
-import subprocess
-import urllib.request
-from pathlib import Path
 from datetime import datetime, timezone
-try:
-    from core.logger import log_event, format_bytes, format_duration
-except (ImportError, ModuleNotFoundError):
-    try:
-        from .logger import log_event, format_bytes, format_duration
-    except (ImportError, ModuleNotFoundError):
-        from scripts.core.logger import log_event, format_bytes, format_duration
+from pathlib import Path
+
+from huggingface_hub import HfApi
+from huggingface_hub.errors import EntryNotFoundError
+
+from core.logger import format_bytes, format_duration, log_event, retry
+
+MANIFEST = "downloads.json"
+LEDGER = "all_songs.txt"
+BACKUP_PREFIX = "backups/"
+MAX_BACKUPS = 10
+
+AUDIO_EXTS = {"m4a", "mp3", "flac", "wav", "aac", "ogg", "opus"}
+VIDEO_EXTS = {"mp4", "mkv", "webm", "mov", "m4v"}
 
 
-class StorageClient:
-    """Client for high-speed Hugging Face Storage Bucket operations."""
+class StorageError(RuntimeError):
+    """The bucket could not be read or written. Never treat this as "the library is empty"."""
 
-    def __init__(self, bucket_id: str, token: str):
-        self.bucket_id = bucket_id.strip()
-        self.token = token.strip()
-        self.env = {**os.environ, "HF_TOKEN": self.token}
 
-    def upload_file(self, local_path: str, remote_path: str) -> bool:
-        """Upload a single file to Hugging Face Storage Bucket using hf buckets cp with HfApi fallback."""
-        # 1. High-Speed S3/Xet CLI: hf buckets cp
+def kind_of(name: str) -> str:
+    """Return "audio", "video" or "" for a file name or extension."""
+    ext = name.rsplit(".", 1)[-1].lower()
+    return "audio" if ext in AUDIO_EXTS else "video" if ext in VIDEO_EXTS else ""
+
+
+class Bucket:
+    """Thin wrapper over the official bucket API."""
+
+    def __init__(self, bucket_id: str, token: str, api=None):
+        self.bucket_id = bucket_id
+        self.api = api or HfApi(token=token)
+
+    def read(self, remote_path: str) -> bytes | None:
+        """Return file contents, or None only when the bucket confirms the file does not exist."""
+
+        def fetch():
+            with tempfile.TemporaryDirectory() as tmp:
+                local = Path(tmp) / "file"
+                try:
+                    self.api.download_bucket_files(self.bucket_id, [(remote_path, local)], raise_on_missing_files=True)
+                except EntryNotFoundError:
+                    return None
+                return local.read_bytes()
+
         try:
-            cp_res = subprocess.run(
-                ["hf", "buckets", "cp", local_path, f"hf://buckets/{self.bucket_id}/{remote_path}"],
-                env=self.env,
-                capture_output=True,
-                text=True
-            )
-            if cp_res.returncode == 0:
-                log_event("success", "ingest:upload", file=remote_path, method="hf_buckets_cp", message=f"Uploaded {remote_path} via hf buckets cp")
-                return True
-            else:
-                err_msg = cp_res.stderr.strip() or cp_res.stdout.strip()
-                log_event("warn", "ingest:upload", file=remote_path, method="hf_buckets_cp", notice=err_msg[:120])
-        except Exception as e:
-            log_event("warn", "ingest:upload", file=remote_path, method="hf_buckets_cp", error=str(e))
+            return retry(fetch, attempts=4, what=f"read {remote_path}")
+        except Exception as err:
+            raise StorageError(f"Could not read {remote_path}: {err}") from err
 
-        # 2. Fallback: HfApi upload_file
+    def write(self, files: list[tuple[str | bytes, str]]) -> None:
+        """Upload (local path or bytes, remote path) pairs. Raises StorageError if any of them fail."""
         try:
-            from huggingface_hub import HfApi
-            api = HfApi(token=self.token)
-            api.upload_file(
-                path_or_fileobj=local_path,
-                path_in_repo=remote_path,
-                repo_id=self.bucket_id,
-                repo_type="dataset"
+            retry(
+                lambda: self.api.batch_bucket_files(self.bucket_id, add=files),
+                attempts=3,
+                what=f"upload {files[0][1]}",
             )
-            log_event("success", "ingest:upload", file=remote_path, method="hf_api", message=f"Uploaded {remote_path} via HfApi upload")
-            return True
-        except Exception as api_err:
-            log_event("error", "ingest:upload", file=remote_path, error=str(api_err), message=f"Failed to upload {remote_path}")
-            return False
+        except Exception as err:
+            raise StorageError(f"Upload failed: {err}") from err
 
-    def fetch_file(self, remote_path: str, local_path: str) -> bool:
-        """Fast-fetch a remote file from Hugging Face bucket via direct HTTP GET, falling back to CLI."""
-        urls = [
-            f"https://huggingface.co/api/buckets/{self.bucket_id}/raw/{remote_path}",
-            f"https://huggingface.co/buckets/{self.bucket_id}/resolve/{remote_path}",
-            f"https://huggingface.co/datasets/{self.bucket_id}/raw/main/{remote_path}",
-            f"https://huggingface.co/datasets/{self.bucket_id}/resolve/main/{remote_path}"
-        ]
-        for url in urls:
+    def tree(self, prefix: str | None = None) -> list:
+        try:
+            entries = self.api.list_bucket_tree(self.bucket_id, prefix=prefix, recursive=True)
+            return [e for e in entries if hasattr(e, "size")]
+        except Exception as err:
+            raise StorageError(f"Could not list the bucket: {err}") from err
+
+    def remove(self, paths: list[str]) -> None:
+        self.api.batch_bucket_files(self.bucket_id, delete=paths)
+
+
+class Library:
+    """The manifest and ledger. Only songs that are really in the bucket may be added."""
+
+    def __init__(self, bucket: Bucket):
+        self.bucket = bucket
+        self.entries: list[dict] = []
+        self.ledger: list[str] = []
+        self._original: bytes | None = None
+        self._backed_up = False
+        self._dirty = False
+
+    def load(self) -> None:
+        raw = self.bucket.read(MANIFEST)
+        ledger_raw = self.bucket.read(LEDGER)
+        if raw is not None:
             try:
-                req = urllib.request.Request(url, headers={"Authorization": f"Bearer {self.token}"})
-                with urllib.request.urlopen(req, timeout=5) as resp:
-                    if resp.status == 200:
-                        with open(local_path, "wb") as f:
-                            f.write(resp.read())
-                        return True
-            except urllib.error.HTTPError as he:
-                if he.code == 404:
-                    return False
-            except Exception:
-                pass
+                data = json.loads(raw)
+                self.entries = data if isinstance(data, list) else data["downloads"]
+            except (ValueError, KeyError, TypeError) as err:
+                raise StorageError(
+                    f"{MANIFEST} is not readable ({err}). Restore a copy from {BACKUP_PREFIX} or run a backfill."
+                ) from err
+        self._original = raw
+        self.ledger = [ln.strip() for ln in (ledger_raw or b"").decode("utf-8").splitlines() if ln.strip()]
+        if raw is None and self.ledger:
+            raise StorageError(f"{MANIFEST} is missing but {LEDGER} has songs. Run a backfill first.")
 
-        try:
-            res = subprocess.run(
-                ["hf", "buckets", "cp", f"hf://buckets/{self.bucket_id}/{remote_path}", local_path],
-                env=self.env,
-                capture_output=True,
-                text=True,
-                timeout=10
-            )
-            if res.returncode == 0 and os.path.exists(local_path) and os.path.getsize(local_path) > 0:
+    def find(self, video_id: str, kind: str) -> dict | None:
+        for entry in self.entries:
+            if entry.get("id") == video_id and kind_of(entry.get("path") or entry.get("filename") or "") == kind:
+                return entry
+        return None
+
+    def has(self, video_id: str, kind: str) -> bool:
+        """True if this video is already saved in this format (audio and video are separate)."""
+        if not video_id:
+            return False
+        if self.find(video_id, kind):
+            return True
+        known = any(e.get("id") == video_id for e in self.entries)
+        for line in self.ledger:
+            parts = line.split()
+            if len(parts) >= 3 and parts[1] == video_id and parts[2] == kind:
                 return True
-        except Exception:
-            pass
-
+            # Lines written before formats were recorded. The manifest is more precise when it knows the song.
+            if len(parts) == 2 and parts[1] == video_id and not known:
+                return True
         return False
 
-    def fetch_existing_downloads(self, workdir: str) -> tuple[list, str]:
-        """Fetch and parse existing downloads.json manifest from HF Storage Bucket."""
-        downloads_file = os.path.join(workdir, "downloads.json")
-        loaded = self.fetch_file("downloads.json", downloads_file)
+    def add(self, entry: dict) -> None:
+        kind = kind_of(entry["path"])
 
-        if loaded and os.path.exists(downloads_file):
-            try:
-                with open(downloads_file, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                    if isinstance(data, list):
-                        return data, downloads_file
-                    elif isinstance(data, dict) and "downloads" in data and isinstance(data["downloads"], list):
-                        return data["downloads"], downloads_file
-            except Exception as e:
-                log_event("warn", "ingest:manifest", error=str(e), message="Could not parse existing downloads.json; starting fresh")
+        def replaces(old: dict) -> bool:
+            same_video = entry.get("id") and old.get("id") == entry["id"]
+            return old.get("path") == entry["path"] or (same_video and kind_of(old.get("path") or "") == kind)
 
-        return [], downloads_file
+        self.entries = [e for e in self.entries if not replaces(e)]
+        self.entries.insert(0, entry)
+        line = f"youtube {entry.get('id')} {kind}"
+        if entry.get("id") and line not in self.ledger:
+            self.ledger.append(line)
+        self._dirty = True
 
-    def sync_ledger(self, archive_file: str) -> tuple[bool, int]:
-        """Sync download archive ledger (all_songs.txt) from bucket."""
-        log_event("info", "ingest:ledger", bucket_id=self.bucket_id, message="Syncing all_songs.txt ledger from bucket")
-        loaded = self.fetch_file("all_songs.txt", archive_file)
-        if loaded:
-            log_event("info", "ingest:ledger", status="loaded", message="Loaded existing all_songs.txt from bucket")
-        else:
-            Path(archive_file).touch()
-            log_event("info", "ingest:ledger", status="created_empty", message="No existing ledger found; created empty all_songs.txt")
+    def save(self, allow_shrink: bool = False) -> None:
+        """Back up the previous manifest once per run, then publish the new one."""
+        if not self._dirty:
+            return
+        before = len(json.loads(self._original)) if self._original else 0
+        if len(self.entries) < before and not allow_shrink:
+            raise StorageError(f"Refusing to shrink the manifest from {before} to {len(self.entries)} songs.")
+        if self._original and not self._backed_up:
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+            self.bucket.write([(self._original, f"{BACKUP_PREFIX}downloads-{stamp}.json")])
+            self._backed_up = True
+            self._prune_backups()
+        self.entries.sort(key=lambda e: e.get("ingested_at") or 0, reverse=True)
+        manifest = json.dumps(self.entries, indent=1, ensure_ascii=False).encode()
+        self.bucket.write([(manifest, MANIFEST), (("\n".join(self.ledger) + "\n").encode(), LEDGER)])
+        self._dirty = False
 
-        count = 0
-        if os.path.exists(archive_file):
-            with open(archive_file, "r", encoding="utf-8") as f:
-                count = sum(1 for line in f if line.strip())
-        log_event("info", "ingest:ledger", entries_count=count, message=f"Ledger currently contains {count} song entries")
-        return loaded, count
-
-    def backfill_manifest(self):
-        """Scan existing files and metadata in the bucket to construct or backfill downloads.json."""
-        log_event("info", "ingest:backfill", bucket_id=self.bucket_id, message="Starting Trove Manifest Backfill")
-
-        workdir = tempfile.mkdtemp(prefix="trove_backfill_")
-        downloads_file = os.path.join(workdir, "downloads.json")
-
+    def _prune_backups(self) -> None:
         try:
-            file_list = []
-            try:
-                from huggingface_hub import HfApi
-                api = HfApi(token=self.token)
-                file_list = api.list_repo_files(repo_id=self.bucket_id, repo_type="dataset")
-            except Exception as e:
-                log_event("warn", "ingest:backfill", method="hf_api", error=str(e), message="HfApi list_repo_files notice")
+            old = sorted(f.path for f in self.bucket.tree(BACKUP_PREFIX.rstrip("/")))[:-MAX_BACKUPS]
+            if old:
+                self.bucket.remove(old)
+        except Exception as err:
+            log_event("warn", "ingest:backup", error=str(err), message="Could not remove old backups")
 
-            if not file_list:
-                try:
-                    tree_url = f"https://huggingface.co/api/buckets/{self.bucket_id}/tree?recursive=true"
-                    req = urllib.request.Request(tree_url, headers={"Authorization": f"Bearer {self.token}"})
-                    with urllib.request.urlopen(req, timeout=15) as resp:
-                        tree_data = json.load(resp)
-                        for item in tree_data:
-                            p = item.get("path") or item.get("rfilename")
-                            if p:
-                                file_list.append(p)
-                except Exception as e:
-                    log_event("warn", "ingest:backfill", method="tree_api", error=str(e), message="Bucket tree fallback notice")
-
-            if not file_list:
-                log_event("error", "ingest:backfill", error="empty_file_list", message="Could not retrieve file list from bucket")
-                return
-
-            log_event("info", "ingest:backfill", total_discovered=len(file_list), message=f"Discovered {len(file_list)} total entries in bucket")
-
-            audio_video_exts = {"m4a", "mp3", "flac", "wav", "aac", "ogg", "opus", "mp4", "mkv", "webm"}
-            media_paths = [
-                f for f in file_list 
-                if "." in f and f.split(".")[-1].lower() in audio_video_exts and not f.startswith("metadata/")
-            ]
-            metadata_paths = {
-                Path(f).stem: f for f in file_list 
-                if f.startswith("metadata/") and f.endswith(".json")
-            }
-
-            log_event("info", "ingest:backfill", media_count=len(media_paths), metadata_count=len(metadata_paths), message=f"Found {len(media_paths)} media files and {len(metadata_paths)} metadata records")
-
-            existing_downloads, _ = self.fetch_existing_downloads(workdir)
-            entries_by_filename = {e.get("filename"): e for e in existing_downloads if isinstance(e, dict) and e.get("filename")}
-            entries_by_id = {e.get("id"): e for e in existing_downloads if isinstance(e, dict) and e.get("id")}
-
-            now_epoch = int(time.time())
-            now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-            backfilled_count = 0
-            for mp in media_paths:
-                filename = Path(mp).name
-                stem = Path(mp).stem
-                file_format = Path(mp).suffix.lstrip(".").lower()
-                meta_path = metadata_paths.get(stem)
-
-                data = {}
-                if meta_path:
-                    meta_url = f"https://huggingface.co/api/buckets/{self.bucket_id}/raw/{meta_path}"
+    def rebuild(self) -> int:
+        """Rebuild the manifest and ledger from the files that are really in the bucket."""
+        files = {f.path: f for f in self.bucket.tree()}
+        media = [p for p in files if kind_of(p) and not p.startswith(("metadata/", "covers/", "ingests/"))]
+        if not media:
+            raise StorageError("No media found in the bucket; keeping the current manifest.")
+        try:
+            self.load()
+        except StorageError as err:
+            log_event("warn", "ingest:backfill", error=str(err), message="Rebuilding without the old manifest")
+        known = {e.get("path") or e.get("filename"): e for e in self.entries}
+        self.entries, self.ledger = [], []
+        for path in media:
+            stem = path.rsplit(".", 1)[0]
+            entry = known.get(path)
+            if not entry:
+                meta = {}
+                if f"metadata/{stem}.json" in files:
                     try:
-                        req = urllib.request.Request(meta_url, headers={"Authorization": f"Bearer {self.token}"})
-                        with urllib.request.urlopen(req, timeout=8) as resp:
-                            data = json.load(resp)
-                    except Exception:
+                        meta = json.loads(self.bucket.read(f"metadata/{stem}.json"))
+                    except ValueError:
                         pass
+                entry = build_entry(path, meta, files[path].size)
+            entry["size_bytes"] = files[path].size
+            entry["cover_path"] = f"covers/{stem}.jpg" if f"covers/{stem}.jpg" in files else ""
+            self.add(entry)
+        self.save(allow_shrink=True)
+        return len(self.entries)
 
-                video_id = data.get("id") or ""
-                title = data.get("title") or stem
-                artist = data.get("artist") or data.get("creator") or data.get("uploader") or data.get("channel") or ""
-                album = data.get("album") or ""
-                duration_sec = int(data.get("duration") or 0)
-                size_bytes = int(data.get("trove_media_bytes") or data.get("filesize") or 0)
-                youtube_url = data.get("webpage_url") or (f"https://www.youtube.com/watch?v={video_id}" if video_id else "")
-                thumbnail_url = data.get("thumbnail") or ""
-                tags = data.get("tags") or []
-                genre = data.get("genre") or ""
-                ingested_at = data.get("trove_ingested_at") or now_epoch
-                ingested_at_iso = data.get("trove_ingested_at_iso") or now_iso
 
-                entry = {
-                    "id": video_id,
-                    "filename": filename,
-                    "path": mp,
-                    "metadata_path": meta_path or "",
-                    "title": title,
-                    "artist": artist,
-                    "album": album,
-                    "duration": format_duration(duration_sec),
-                    "duration_seconds": duration_sec,
-                    "size_bytes": size_bytes,
-                    "size_formatted": format_bytes(size_bytes),
-                    "format": file_format,
-                    "youtube_url": youtube_url,
-                    "thumbnail_url": thumbnail_url,
-                    "tags": tags,
-                    "genre": genre,
-                    "ingested_at": ingested_at,
-                    "ingested_at_iso": ingested_at_iso
-                }
-
-                if filename in entries_by_filename:
-                    entries_by_filename[filename].update(entry)
-                elif video_id and video_id in entries_by_id:
-                    entries_by_id[video_id].update(entry)
-                else:
-                    existing_downloads.append(entry)
-                    entries_by_filename[filename] = entry
-                    if video_id:
-                        entries_by_id[video_id] = entry
-                backfilled_count += 1
-
-            existing_downloads.sort(key=lambda x: x.get("ingested_at") or 0, reverse=True)
-
-            with open(downloads_file, "w", encoding="utf-8") as f:
-                json.dump(existing_downloads, f, indent=2, ensure_ascii=False)
-
-            log_event("info", "ingest:backfill", total_entries=len(existing_downloads), scanned_count=backfilled_count, message=f"Built downloads.json with {len(existing_downloads)} entries")
-
-            uploaded = self.upload_file(downloads_file, "downloads.json")
-            log_event("success" if uploaded else "error", "ingest:backfill", success=uploaded, message="Manifest backfill complete")
-        finally:
-            shutil.rmtree(workdir, ignore_errors=True)
+def build_entry(path: str, meta: dict, size: int, now: datetime | None = None) -> dict:
+    """One manifest row. This is the shape the web app reads."""
+    now = now or datetime.now(timezone.utc)
+    video_id = meta.get("id") or ""
+    seconds = int(meta.get("duration") or 0)
+    name = path.rsplit("/", 1)[-1]
+    stem = name.rsplit(".", 1)[0]
+    return {
+        "id": video_id,
+        "filename": name,
+        "path": path,
+        "metadata_path": f"metadata/{stem}.json",
+        "cover_path": "",
+        "title": meta.get("track") or meta.get("title") or stem,
+        "artist": meta.get("artist") or meta.get("creator") or meta.get("uploader") or meta.get("channel") or "",
+        "album": meta.get("album") or "",
+        "duration": format_duration(seconds),
+        "duration_seconds": seconds,
+        "size_bytes": size,
+        "size_formatted": format_bytes(size),
+        "format": name.rsplit(".", 1)[-1].lower(),
+        "youtube_url": meta.get("webpage_url") or (f"https://www.youtube.com/watch?v={video_id}" if video_id else ""),
+        "thumbnail_url": meta.get("thumbnail") or "",
+        "tags": meta.get("tags") or [],
+        "genre": meta.get("genre") or "",
+        "loudness_lufs": meta.get("loudness_lufs"),
+        "ingested_at": int(meta.get("trove_ingested_at") or now.timestamp()),
+        "ingested_at_iso": meta.get("trove_ingested_at_iso") or now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }

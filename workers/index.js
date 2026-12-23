@@ -1,150 +1,71 @@
 /**
- * Cloudflare Worker — Trove Unified Backend API Gateway
+ * Trove API on Cloudflare Workers.
  *
- * Consolidates all Trove media backend capabilities into a single worker:
- *   - Playlists & Active Queue (D1 SQLite)
- *   - Playback Metrics & Listening Analytics (D1 SQLite)
- *   - Music Lyrics Extraction (YouTube Music InnerTube + LRCLIB)
- *   - Recommendations & Related Content (YouTube InnerTube)
- *
- * D1 Database Binding:
- *   Bind your D1 database (`trove-db`) with variable name `DB`.
- *
- * Environment Secrets (Required — Fail-Closed):
- *   `API_KEY` (or `CF_WORKER_TOKEN` / `WORKER_TOKEN` / `TOKEN`)
- *   Checked strictly via `Authorization: Bearer <key>` or `X-API-Key: <key>` headers.
+ * Secrets: API_KEY (the password of the app), HF_TOKEN (the library, read and write), GH_TOKEN (to start
+ * downloads), GEMINI_API_KEY (optional, for AI lyrics).
+ * Database: D1 binding "DB". Create or update tables with `npm run worker:migrate`.
  */
-
-import { handleCors, jsonResponse, verifyAuth } from "./common.js";
-import { ensureSchema } from "./db.js";
-import { handlePlaylists } from "./routes/playlists.js";
-import { handleMetrics } from "./routes/metrics.js";
+import { HttpError, handleCors, jsonResponse, requireApiKey } from "./common.js";
+import { handleFiles } from "./routes/files.js";
+import { handleIngest, handleIngestUpdate, handleRunnerToken } from "./routes/ingest.js";
 import { handleLyrics } from "./routes/lyrics.js";
+import { cleanUpHistory, handleMetrics } from "./routes/metrics.js";
+import { handlePlaylists } from "./routes/playlists.js";
 import { handleRecommendations } from "./routes/recommendations.js";
-import { handleIngest } from "./routes/ingest.js";
+
+const ROUTES = {
+  playlists: handlePlaylists,
+  metrics: handleMetrics,
+  lyrics: handleLyrics,
+  recommendations: handleRecommendations,
+  ingest: handleIngest,
+  files: handleFiles
+};
+
+async function route(request, env, ctx) {
+  const url = new URL(request.url);
+  const pathname = url.pathname.replace(/\/+$/, "") || "/";
+
+  // The GitHub runner uses a token that works for one run only, checked inside this handler.
+  if (request.method === "POST" && pathname === "/ingest/update") {
+    return handleIngestUpdate(request, env);
+  }
+  if (request.method === "POST" && pathname === "/ingest/token") return handleRunnerToken(request, env);
+
+  await requireApiKey(request, env);
+
+  if (pathname === "/health") {
+    await env.DB.prepare("SELECT 1 FROM playlist_items LIMIT 1").first();
+    return jsonResponse({
+      success: true,
+      library: Boolean(env.HF_TOKEN),
+      github: Boolean(env.GH_TOKEN || env.GITHUB_TOKEN),
+      gemini: Boolean(env.GEMINI_API_KEY)
+    });
+  }
+
+  const handler = ROUTES[pathname.split("/")[1]];
+  if (!handler) throw new HttpError(404, "Unknown route.");
+  return handler(request, env, url, ctx);
+}
 
 export default {
   async fetch(request, env, ctx) {
-    // 1. CORS Preflight (required by browsers before sending auth headers)
-    if (request.method === "OPTIONS") {
-      return handleCors();
+    if (request.method === "OPTIONS") return handleCors();
+    try {
+      return await route(request, env, ctx);
+    } catch (err) {
+      if (err instanceof HttpError) return jsonResponse({ success: false, error: err.message }, err.status);
+      console.error(err);
+      const missingTable = /no such (table|column)/i.test(err?.message || "");
+      return jsonResponse(
+        { success: false, error: missingTable ? "Database is out of date. Run the D1 migrations." : "Server error." },
+        500
+      );
     }
+  },
 
-    const url = new URL(request.url);
-    const pathname = url.pathname.replace(/\/+$/, "") || "/";
-    const isIngestUpdateRoute =
-      request.method === "POST" &&
-      (pathname === "/ingest/update" || pathname === "/ingest/progress" || pathname === "/ingest/event");
-
-    // 2. Mandatory Authentication Check across ALL endpoints
-    // Note: /ingest/update may also authenticate using a scoped, single-run callback token issued at /ingest/dispatch.
-    const auth = await verifyAuth(request, env);
-    if (!auth.ok) {
-      if (auth.misconfigured) {
-        return jsonResponse(
-          {
-            success: false,
-            error: auth.reason
-          },
-          503,
-          "no-store"
-        );
-      }
-
-      if (!isIngestUpdateRoute) {
-        return jsonResponse(
-          {
-            success: false,
-            error: auth.reason || "Unauthorized. Provide a valid Bearer token or X-API-Key header."
-          },
-          401,
-          "no-store",
-          { "WWW-Authenticate": 'Bearer realm="Trove API"' }
-        );
-      }
-    }
-
-    // 3. Authenticated Health Check
-    if (pathname === "/health") {
-      const hasDb = Boolean(env && env.DB);
-      let dbReady = false;
-      if (hasDb) {
-        try {
-          await ensureSchema(env.DB);
-          dbReady = true;
-        } catch (_) {}
-      }
-
-      return jsonResponse({
-        ok: true,
-        authenticated: true,
-        service: "trove-unified-api",
-        version: "2.1.0",
-        d1Configured: hasDb,
-        databaseReady: dbReady,
-        routes: [
-          "/playlists",
-          "/metrics",
-          "/lyrics",
-          "/recommendations",
-          "/ingest",
-          "/health"
-        ],
-        timestamp: Date.now()
-      });
-    }
-
-    // 4. Route Dispatch
-    // Playlists & Queue
-    if (pathname === "/playlists" || pathname.startsWith("/playlists/")) {
-      return handlePlaylists(request, env, url);
-    }
-
-    // Playback Metrics & Telemetry
-    if (
-      pathname === "/metrics" ||
-      pathname.startsWith("/metrics/") ||
-      pathname === "/play" ||
-      pathname === "/complete"
-    ) {
-      return handleMetrics(request, env, url);
-    }
-
-    // Music Lyrics
-    if (pathname === "/lyrics" || pathname.startsWith("/lyrics/")) {
-      return handleLyrics(request, env, url, ctx);
-    }
-
-    // Recommendations & Related Content
-    if (
-      pathname === "/recommendations" ||
-      pathname.startsWith("/recommendations/") ||
-      pathname === "/recs" ||
-      pathname.startsWith("/recs/") ||
-      pathname === "/extract"
-    ) {
-      return handleRecommendations(request, env, url, ctx);
-    }
-
-    // Ingestion Telemetry & Workflow Dispatch
-    if (pathname === "/ingest" || pathname.startsWith("/ingest/")) {
-      return handleIngest(request, env, url, { masterAuthenticated: auth.ok });
-    }
-
-    // 5. Root & Legacy Parameter Fallback
-    // If called at root '/' with videoId parameter:
-    if (pathname === "/" && url.searchParams.has("videoId")) {
-      // If title or lyrics parameter exists, route to lyrics, else recommendations
-      if (url.searchParams.has("title") || url.searchParams.has("lyrics")) {
-        return handleLyrics(request, env, url, ctx);
-      }
-      return handleRecommendations(request, env, url, ctx);
-    }
-
-    return jsonResponse({
-      success: false,
-      error: `Route '${pathname}' not found. Available endpoints: /playlists, /metrics, /lyrics, /recommendations, /health`
-    }, 404);
+  async scheduled(_event, env) {
+    await cleanUpHistory(env.DB);
   }
 };
-

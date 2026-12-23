@@ -1,51 +1,43 @@
 name: Trove Media Ingestion
+# The Worker finds its run by looking for the job ID in this name.
+run-name: Ingest ${{ inputs.job_id || 'manual' }}
 
 on:
   workflow_dispatch:
     inputs:
       targets:
-        description: 'YouTube video URLs or IDs (space or line separated; optional if backfilling)'
-        required: false
-        default: ''
+        description: 'YouTube links or video IDs, separated by spaces or lines'
         type: string
+        default: ''
       format:
-        description: 'Output format (m4a or mp4)'
-        required: true
-        default: 'm4a'
+        description: 'Output format'
         type: choice
-        options:
-          - m4a
-          - mp4
+        default: m4a
+        options: [m4a, mp4]
       backfill:
-        description: 'Rebuild downloads.json from existing bucket metadata (true/false)'
-        required: false
-        default: false
+        description: 'Rebuild downloads.json from the files in the bucket (ignores targets)'
         type: boolean
+        default: false
       bucket_id:
-        description: 'Target Hugging Face Bucket ID'
-        required: false
-        default: 'mnswa/trove_dataset'
+        description: 'Hugging Face bucket'
         type: string
-      hf_token:
-        description: 'Optional Hugging Face Token (if not using repository secret)'
-        required: false
-        default: ''
-        type: string
+        default: mnswa/trove_dataset
       job_id:
-        description: 'Optional Trove Job ID for progress tracking'
-        required: false
-        default: ''
+        description: 'Set by the app for progress tracking'
         type: string
+        default: ''
       worker_url:
-        description: 'Optional Cloudflare Worker URL for progress telemetry'
-        required: false
-        default: ''
+        description: 'Set by the app for progress tracking'
         type: string
+        default: ''
       callback_token:
-        description: 'Scoped single-run telemetry callback token'
-        required: false
-        default: ''
+        description: 'Set by the app. Works for this run only.'
         type: string
+        default: ''
+
+permissions:
+  contents: read
+  packages: read
 
 concurrency:
   group: trove-ingest-lock
@@ -55,28 +47,37 @@ jobs:
   ingest:
     name: Download & Ingest Media
     runs-on: ubuntu-latest
+    timeout-minutes: 330
     container:
       image: ghcr.io/mnswamedia/trove-ingest:latest
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Run Ingest Script (with WARP)
-        env:
-          TARGETS: ${{ github.event.inputs.targets }}
-          MEDIA_FORMAT: ${{ github.event.inputs.format }}
-          BACKFILL: ${{ github.event.inputs.backfill }}
-          BUCKET_ID: ${{ github.event.inputs.bucket_id || 'mnswa/trove_dataset' }}
-          HF_TOKEN: ${{ github.event.inputs.hf_token || secrets.HF_TOKEN }}
-          JOB_ID: ${{ github.event.inputs.job_id }}
-          CF_WORKER_URL: ${{ github.event.inputs.worker_url || secrets.CF_WORKER_URL }}
-          CF_WORKER_TOKEN: ${{ secrets.CF_WORKER_TOKEN || secrets.WORKER_TOKEN || secrets.API_KEY || github.event.inputs.callback_token }}
-          GITHUB_RUN_ID: ${{ github.run_id }}
-          GITHUB_RUN_NUMBER: ${{ github.run_number }}
-          WARP_WG_CONF: ${{ secrets.WARP_WG_CONF }}
+      # Run logs are public. This must stay a separate step before any step that uses the token,
+      # because GitHub prints a step's environment before its commands run. It reads the token from
+      # the event file so that this step does not print it either.
+      - name: Hide the callback token
         run: |
-          if [ -n "$CF_WORKER_TOKEN" ]; then echo "::add-mask::$CF_WORKER_TOKEN"; fi
-          python3 scripts/ingest.py
+          python3 - <<'PY'
+          import json, os
+          inputs = json.load(open(os.environ["GITHUB_EVENT_PATH"])).get("inputs") or {}
+          if inputs.get("callback_token"):
+              print("::add-mask::" + inputs["callback_token"])
+          PY
+
+      - name: Run ingest
+        env:
+          TARGETS: ${{ inputs.targets }}
+          MEDIA_FORMAT: ${{ inputs.format }}
+          BACKFILL: ${{ inputs.backfill }}
+          BUCKET_ID: ${{ inputs.bucket_id }}
+          JOB_ID: ${{ inputs.job_id }}
+          CF_WORKER_URL: ${{ inputs.worker_url }}
+          CF_WORKER_TOKEN: ${{ inputs.callback_token }}
+          # The Hugging Face token comes from the Worker at the start of the run. Never accept it as an
+          # input: inputs are not hidden in logs.
+          WARP_WG_CONF: ${{ secrets.WARP_WG_CONF }}
+        run: exec python3 scripts/ingest.py
