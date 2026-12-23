@@ -91,7 +91,7 @@ test("the migration keeps existing playlists, likes and queue", async () => {
   assert.deepEqual(paths(result, "broken"), []);
   env.DB = createD1(sqlite); // another Worker instance: nothing is applied twice
   assert.deepEqual(paths(await call("GET", "/playlists"), "p"), ["b.m4a", "a.m4a"]);
-  assert.deepEqual(sqlite.prepare("SELECT name FROM d1_migrations").all().map((row) => row.name), ["0001_init.sql", "0002_sync.sql", "0003_library.sql"]);
+  assert.deepEqual(sqlite.prepare("SELECT name FROM d1_migrations").all().map((row) => row.name), ["0001_init.sql", "0002_sync.sql", "0003_library.sql", "0004_youtube_searches.sql"]);
 });
 
 const VIDEO = "https://youtu.be/dQw4w9WgXcQ";
@@ -321,10 +321,17 @@ test("songs left at the end of a run can be told apart from failed ones", async 
 test("recommendations fall back to a search by title", async () => {
   const card = (id) => ({ compactVideoRenderer: { videoId: id, title: { simpleText: `Title ${id}` } } });
   const next = (ids) => ({ contents: { twoColumnWatchNextResults: { secondaryResults: { results: ids.map(card) } } } });
+  env.YOUTUBE_API_KEY = "yt";
+  let searched = "";
   globalThis.fetch = async (url, init) => {
+    const { pathname, searchParams } = new URL(url);
+    if (pathname.endsWith("/v3/search")) {
+      searched = searchParams.get("q");
+      return Response.json({ items: [{ id: { videoId: "found000001" } }] });
+    }
+    if (pathname.endsWith("/v3/videos")) return Response.json({ items: [{ id: "found000001", snippet: { title: "Hello" }, contentDetails: { duration: "PT5M" } }] });
     const body = JSON.parse(init.body);
     github.calls.push(body);
-    if (String(url).includes("/search")) return Response.json({ contents: [{ videoRenderer: { videoId: "found000001", title: { simpleText: "Hello" } } }] });
     return Response.json(next(body.videoId === "gone0000001" ? [] : ["other000001"]));
   };
   const known = await call("GET", "/recommendations?videoId=dQw4w9WgXcQ&title=Hello&artist=Adele");
@@ -333,7 +340,7 @@ test("recommendations fall back to a search by title", async () => {
     const result = await call("GET", `/recommendations?videoId=${videoId}&title=Hello&artist=Adele`);
     assert.deepEqual([result.videoId, result.videos.length], ["found000001", 1]);
   }
-  assert.equal(github.calls.find((body) => body.query).query, "Adele Hello");
+  assert.equal(searched, "Adele Hello");
   assert.equal((await call("GET", "/recommendations?videoId=")).status, 400);
 });
 
@@ -402,31 +409,55 @@ test("smart playlists keep their rules when they are renamed", async () => {
   assert.deepEqual([playlists[0].name, playlists[0].rules], ["New", { added: 7 }]);
 });
 
-test("searches YouTube page by page", async () => {
-  const card = (id) => ({ videoRenderer: { videoId: id, title: { runs: [{ text: `Title ${id}` }] } } });
-  const more = { continuationItemRenderer: { continuationEndpoint: { continuationCommand: { token: "next" } } } };
-  globalThis.fetch = async (url, init) => Response.json(JSON.parse(init.body).continuation
-    ? { onResponseReceivedCommands: [{ items: [card("video000002")] }] } : { contents: [card("video000001"), more] });
-  const first = await call("GET", "/recommendations/search?q=hello");
-  assert.deepEqual([first.videos.map((video) => video.id), first.continuation_token], [["video000001"], "WEB next"]);
-  const second = await call("GET", "/recommendations/search?continuation=WEB%20next");
-  assert.deepEqual([second.videos.map((video) => video.id), second.continuation_token], [["video000002"], null]);
+/** Google's search API: `pages` are lists of video IDs. */
+function googleSearch(pages, asked = []) {
+  return async (url, init) => {
+    const { pathname, searchParams, search } = new URL(url);
+    assert.equal(init.headers["X-Goog-Api-Key"], "yt");
+    assert.ok(!search.includes("yt")); // the key stays out of addresses
+    asked.push(pathname.split("/").at(-1));
+    if (pathname.endsWith("/videos")) {
+      return Response.json({ items: searchParams.get("id").split(",").reverse().map((id) => ({
+        id, snippet: { title: `Title & ${id}`, channelTitle: "Adele" }, contentDetails: { duration: id.startsWith("short") ? "PT45S" : id.startsWith("live") ? "P0D" : "PT1H2M3S" }
+      })) });
+    }
+    const page = Number(searchParams.get("pageToken")?.slice(4) || 0);
+    assert.equal(searchParams.get("q"), "Hello there");
+    return Response.json({ items: pages[page].map((videoId) => ({ id: { videoId } })), ...(pages[page + 1] && { nextPageToken: `PAGE${page + 1}` }) });
+  };
+}
+
+test("searches YouTube page by page, and keeps the answers", async () => {
+  env.YOUTUBE_API_KEY = "yt";
+  const asked = [];
+  globalThis.fetch = googleSearch([["video000001", "short000001", "live0000001", "video000002"], ["video000003"]], asked);
+  const first = await call("GET", "/recommendations/search?q=Hello%20there");
+  assert.deepEqual(first.videos.map((video) => video.id), ["video000001", "video000002"]);
+  assert.deepEqual([first.videos[0].title, first.videos[0].channel, first.videos[0].duration], ["Title & video000001", "Adele", "1:02:03"]);
+  const more = `/recommendations/search?continuation=${encodeURIComponent(first.continuation_token)}`;
+  const second = await call("GET", more);
+  assert.deepEqual([second.videos.map((video) => video.id), second.continuation_token], [["video000003"], null]);
+  assert.deepEqual(asked, ["search", "videos", "search", "videos"]);
+  assert.deepEqual((await call("GET", "/recommendations/search?q=hello%20THERE")).videos, first.videos);
+  assert.deepEqual((await call("GET", more)).videos, second.videos);
+  assert.equal(asked.length, 4);
+  await env.DB.prepare("UPDATE youtube_searches SET created_at = 0").run();
+  await call("GET", "/recommendations/search?q=Hello%20there");
+  assert.equal(asked.length, 6);
+  assert.equal((await call("GET", "/recommendations/search?continuation=x")).status, 400);
 });
 
-test("a search goes on with another YouTube client when one refuses", async () => {
-  const asked = [];
-  const song = { musicResponsiveListItemRenderer: {
-    playlistItemData: { videoId: "video000003" },
-    flexColumns: [["Hello"], ["Adele", " • ", "25", " • ", "4:56"]].map((texts) => ({ musicResponsiveListItemFlexColumnRenderer: { text: { runs: texts.map((text) => ({ text })) } } }))
-  } };
-  const answers = { "www.youtube.com": () => new Response("", { status: 403 }), "m.youtube.com": () => Response.json({}), "music.youtube.com": () => Response.json({ contents: [song] }) };
-  globalThis.fetch = async (url) => { asked.push(new URL(url).host); return answers[asked.at(-1)](); };
-  const { videos } = await call("GET", "/recommendations/search?q=adele");
-  assert.deepEqual(asked, Object.keys(answers));
-  assert.deepEqual([videos[0].id, videos[0].title, videos[0].channel, videos[0].duration], ["video000003", "Hello", "Adele", "4:56"]);
-  globalThis.fetch = async () => new Response("", { status: 429 });
-  const failed = await call("GET", "/recommendations/search?q=other");
-  assert.equal(failed.status, 502);
-  assert.match(JSON.stringify(failed), /WEB: status 429, MWEB: status 429, WEB_REMIX: status 429/);
-  assert.equal((await call("GET", "/recommendations/search?continuation=x")).status, 400);
+test("says why YouTube cannot be searched, and does not keep the failure", async () => {
+  const search = () => call("GET", "/recommendations/search?q=Hello%20there");
+  assert.match((await search()).error, /YOUTUBE_API_KEY secret is not set/);
+  env.YOUTUBE_API_KEY = "yt";
+  const refuse = (status, reason, message = "") => { globalThis.fetch = async () => Response.json({ error: { message, errors: [{ reason }] } }, { status }); };
+  refuse(403, "quotaExceeded");
+  assert.deepEqual([(await search()).status, /used up/.test((await search()).error)], [429, true]);
+  refuse(400, "badRequest", "API key not valid. Please pass a valid API key.");
+  assert.match((await search()).error, /does not accept/);
+  refuse(403, "accessNotConfigured");
+  assert.match((await search()).error, /is enabled/);
+  globalThis.fetch = googleSearch([["video000001"]]);
+  assert.equal((await search()).videos.length, 1);
 });

@@ -142,6 +142,14 @@ const MIGRATIONS = [
      )`,
     // Playlists with rules fill themselves on the device.
     `ALTER TABLE playlists ADD COLUMN rules_json TEXT`
+  ]],
+  ["0004_youtube_searches.sql", [
+    // Answers of the last day, because only about 100 searches a day are free.
+    `CREATE TABLE youtube_searches (
+       key TEXT PRIMARY KEY,
+       result_json TEXT NOT NULL,
+       created_at INTEGER NOT NULL
+     ) WITHOUT ROWID`
   ]]
 ];
 

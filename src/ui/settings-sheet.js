@@ -88,7 +88,8 @@ async function checkWorker() {
       ["Worker: connected.", true],
       ...(health.library ? [] : [["The Worker has no HF_TOKEN secret, so it cannot open your library.", false]]),
       ...(health.github ? [] : [["The Worker has no GH_TOKEN secret, so downloads cannot start.", false]]),
-      ...(health.gemini ? [] : [["The Worker has no GEMINI_API_KEY secret, so AI lyrics are off.", false]])
+      ...(health.gemini ? [] : [["The Worker has no GEMINI_API_KEY secret, so AI lyrics are off.", false]]),
+      ...(health.youtube ? [] : [["The Worker has no YOUTUBE_API_KEY secret, so YouTube search is off.", false]])
     ];
   } catch (err) {
     return [[`Worker: ${err.message}`, false]];

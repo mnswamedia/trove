@@ -4,7 +4,6 @@ import { expect, test } from "./app.js";
 const tab = (page, name) => page.locator(`#nav-tabs [data-tab="${name}"]`).click();
 const listen = (hub, path, plays, daysAgo) => hub.env.DB.prepare(`INSERT INTO track_metrics
   (path, title, artist, play_count, first_played_at, last_played_at) VALUES (?1, ?1, '', ?2, 1, ?3)`).bind(path, plays, Date.now() - daysAgo * 86400000).run();
-const video = (id, title) => ({ videoRenderer: { videoId: id, title: { runs: [{ text: title }] } } });
 
 test("Home shows what was played, and starts it", async ({ app }) => {
   const { page, hub } = app;
@@ -48,7 +47,10 @@ test("artists have their own page, also from the player", async ({ app }) => {
 
 test("a song that is missing can be found on YouTube", async ({ app }) => {
   const { page, hub } = app;
-  hub.internet = (url) => Response.json(url.includes("/search") ? { contents: [video("video000003", "Levitating again"), video("aaaaaaaaaaa", "Brand new")] } : {});
+  hub.env.YOUTUBE_API_KEY = "yt";
+  const videos = [["video000003", "Levitating again"], ["aaaaaaaaaaa", "Brand new"]];
+  hub.internet = (url) => Response.json({ items: videos.map(([id, title]) => (url.includes("/v3/search")
+    ? { id: { videoId: id } } : { id, snippet: { title, channelTitle: "Channel" }, contentDetails: { duration: "PT3M20S" } })) });
   await page.locator("#search").fill("brand");
   await page.getByRole("button", { name: "Search YouTube" }).click();
   await expect(page.locator("#related-subtitle")).toHaveText('Results for "brand"');

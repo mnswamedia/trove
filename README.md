@@ -42,6 +42,7 @@ All keys are secrets of the Cloudflare Worker. Nothing else stores them.
 | `HF_TOKEN` | Hugging Face token with read and write access to the bucket, and to nothing else |
 | `GH_TOKEN` | Starts downloads. A fine-grained GitHub token for this repository with "Actions: read and write" |
 | `GEMINI_API_KEY` | Optional, for AI lyrics |
+| `YOUTUBE_API_KEY` | Optional, for YouTube search. A Google Cloud API key restricted to YouTube Data API v3, which must be enabled. About 100 searches a day are free |
 
 On each device you enter only the `API_KEY`. Anyone who has it can use your library, so treat it like a password. To lock out a lost device, set a new `API_KEY`.
 
@@ -60,6 +61,7 @@ npx wrangler@4 secret put API_KEY
 npx wrangler@4 secret put HF_TOKEN
 npx wrangler@4 secret put GH_TOKEN
 npx wrangler@4 secret put GEMINI_API_KEY   # optional
+npx wrangler@4 secret put YOUTUBE_API_KEY  # optional
 ```
 
 To deploy on every push, connect this repository to the Worker in the Cloudflare dashboard, with `workers` as the root directory. The Worker creates and updates its database by itself.
