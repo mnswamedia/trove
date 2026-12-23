@@ -41,7 +41,7 @@ let heard = 0;
 let lastTime = 0;
 let failures = 0;
 let nextRequested = false;
-let savedCurrent = false;
+let saveAt = 30; // seconds of listening after which the song is kept on the device
 
 export const mediaElements = () => engine.elements;
 export const upcoming = () => queue.upcoming();
@@ -60,7 +60,7 @@ async function start(track, { at = 0, play = true, fade = 0 } = {}) {
   finishListen(false);
   ready = true;
   nextRequested = false;
-  savedCurrent = false;
+  saveAt = 30;
   heard = 0;
   lastTime = at;
   update({ track, loading: play, time: at, duration: track.duration, loop: null });
@@ -209,9 +209,11 @@ function onTime() {
   saveStateSoon();
 
   const left = duration - time;
-  if (heard > 30 && !savedCurrent && track.kind === "music") {
-    savedCurrent = true;
-    autoSave(track);
+  if (heard > saveAt && track.kind === "music") {
+    const id = loadId;
+    const retryAt = saveAt < 120 ? saveAt * 2 : Infinity; // mobile networks drop out, so try again at 60 and 120 seconds
+    saveAt = Infinity;
+    autoSave(track).then((done) => { if (!done && id === loadId) saveAt = retryAt; });
   }
   if (!duration || state.sleep?.endOfTrack) return;
   const upcomingPath = queue.peek({ ended: true });

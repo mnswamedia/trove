@@ -63,11 +63,16 @@ export function createSheet(dialog, { from = "bottom", onOpen, onClose, handle =
     sheet.close();
   });
   dialog.addEventListener("close", () => { if (layer) sheet.close(); }); // the browser closed it anyway
+  const isOutside = (event) => {
+    if (event.target !== dialog) return false;
+    const box = dialog.getBoundingClientRect();
+    return event.clientY < box.top || event.clientY > box.bottom || event.clientX < box.left || event.clientX > box.right;
+  };
+  let pressedOutside = false; // the press has to start there too, or the tap that opened the sheet could close it
+  dialog.addEventListener("pointerdown", (event) => { pressedOutside = isOutside(event); });
   dialog.addEventListener("click", (event) => {
     if (event.target.closest("[data-close]")) return sheet.close();
-    if (event.target !== dialog) return;
-    const box = dialog.getBoundingClientRect();
-    if (event.clientY < box.top || event.clientY > box.bottom || event.clientX < box.left || event.clientX > box.right) sheet.close();
+    if (pressedOutside && isOutside(event)) sheet.close();
   });
   if (handle) dragToClose(dialog, handle, from === "top" ? -1 : 1, sheet);
   return sheet;

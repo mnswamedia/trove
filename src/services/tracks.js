@@ -15,6 +15,16 @@ export const isPlayable = (track) => track?.kind === "music" || track?.kind === 
 
 const stemOf = (name) => name.replace(/\.[^.]+$/, "");
 
+/** The video ID in a YouTube address, or in the address of a YouTube thumbnail. */
+const videoIdIn = (url) => String(url || "").match(/(?:[?&]v=|youtu\.be\/|\/(?:vi|vi_webp|shorts|embed)\/)([A-Za-z0-9_-]{11})/)?.[1] || "";
+
+/** Works for a row of downloads.json and for a song's own metadata file. */
+export const videoIdOf = (info) =>
+  (/^[A-Za-z0-9_-]{11}$/.test(info?.id) ? info.id : "") || videoIdIn(info?.youtube_url || info?.webpage_url) || videoIdIn(info?.thumbnail_url || info?.thumbnail);
+
+/** The file with everything yt-dlp knew about a song. */
+export const metadataPath = (track) => `metadata/${stemOf(track.name)}.json`;
+
 /** "Artist - Title [dQw4w9WgXcQ].m4a" is the best we have for files without metadata. */
 export function describeFile(name) {
   let title = stemOf(name);
@@ -45,7 +55,7 @@ export function buildTrack(file, row, coverPaths = new Set()) {
     duration: Number(row?.duration_seconds) || 0,
     size: file.size || Number(row?.size_bytes) || 0,
     addedAt: Number(row?.ingested_at) * 1000 || Date.parse(file.mtime || file.uploadedAt || "") || 0,
-    youtubeId: row?.id || guess.youtubeId,
+    youtubeId: videoIdOf(row) || guess.youtubeId,
     cover: playable && coverPaths.has(cover) ? cover : "",
     lufs: typeof row?.loudness_lufs === "number" ? row.loudness_lufs : null,
     search: `${title} ${artist} ${row?.album || ""} ${name}`.toLowerCase()

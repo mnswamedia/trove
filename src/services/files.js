@@ -43,7 +43,9 @@ export async function listFiles() {
 
 /** Reads a whole file with progress from 0 to 1. */
 export async function downloadFile(path, { signal, onProgress } = {}) {
-  const response = await fetchFile(path, signal);
+  // The address the player uses comes first: the browser can then reuse what it already loaded.
+  const shared = controlled() && await fetch(local(encodeURIComponent(path)), { signal }).catch(() => null);
+  const response = shared?.status === 200 ? shared : await fetchFile(path, signal);
   const total = Number(response.headers.get("Content-Length")) || 0;
   const type = response.headers.get("Content-Type") || "";
   if (!onProgress || !response.body) return response.blob();

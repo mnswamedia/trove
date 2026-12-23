@@ -114,12 +114,10 @@ export function offlineUsage() {
   return { downloads: pinned.length, downloadBytes: sum(pinned), automatic: rows.length - pinned.length, automaticBytes: sum(rows) - sum(pinned) };
 }
 
-/** Keeps a song after listening, unless that is turned off, too big, or would use mobile data. */
+/** Keeps a song after listening, on any network. False means that it failed and is worth another try. */
 export async function autoSave(track) {
-  const { saveData, type } = navigator.connection || {};
-  if (!settings.autoSave || saveData || type === "cellular" || !navigator.onLine) return;
-  if (!track.size || track.size > (settings.autoSaveLimitMb * 1024 ** 2) / 4) return;
-  await saveOffline(track).catch(() => {});
+  if (!settings.autoSave || !track.size || track.size > (settings.autoSaveLimitMb * 1024 ** 2) / 4) return true;
+  return saveOffline(track).then(() => true, () => false);
 }
 
 export const trimAutomaticCopies = () => makeRoom(0);

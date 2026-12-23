@@ -428,6 +428,118 @@ test("related songs can be selected and downloaded", async ({ app, context }) =>
   await expect(page.locator("#related-body")).toContainText("A list");
 });
 
+test("Related finds the video in the song's metadata file, and always sends the title", async ({ app, context }) => {
+  const { page, hub } = app;
+  const asked = [];
+  await context.route("https://worker.test/recommendations*", (route) => {
+    asked.push(Object.fromEntries(new URL(route.request().url()).searchParams));
+    return route.fulfill({ headers: { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "*" }, json: { success: true, videos: [{ id: "aaaaaaaaaaa", title: "Another", channel: "Y" }], playlists: [] } });
+  });
+  hub.noIds = true;
+  await page.locator("#menu-btn").click();
+  await page.locator("#refresh-btn").click();
+  await expect(page.locator("#refresh-btn")).toBeHidden();
+  await page.waitForTimeout(500);
+  hub.metadata = { webpage_url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" };
+  await app.play("Hello");
+  await page.locator("#bar-open").click();
+  await page.locator("#related-btn").click();
+  await expect(page.locator("#related-body")).toContainText("Another");
+  expect(asked[0]).toMatchObject({ videoId: "dQw4w9WgXcQ", title: "Hello", artist: "Artist 2" });
+  await page.goBack();
+  await expect(page.locator("#related-sheet")).toBeHidden();
+  hub.metadata = {};
+  await page.locator("#player-next").click();
+  await page.locator("#related-btn").click();
+  await expect(page.locator("#related-body")).toContainText("Another");
+  await expect.poll(() => asked.at(-1)).toMatchObject({ videoId: "", title: "Levitating" });
+});
+
+test("a tap anywhere on the small bar opens the player, its buttons do not", async ({ app }) => {
+  const { page } = app;
+  await app.play("Hello");
+  await app.playing("Hello");
+  for (const place of ["#bar-title", "#bar-time", "#bar-cover", "#bar-duration"]) {
+    const box = await page.locator(place === "#bar-cover" ? "#bar-open" : place).boundingBox();
+    const [x, y] = [box.x + 5, box.y + box.height / 2];
+    if (await page.evaluate(() => navigator.maxTouchPoints)) await page.touchscreen.tap(x, y);
+    else await page.mouse.click(x, y);
+    await expect(page.locator("#player")).toBeVisible();
+    await page.waitForTimeout(500); // the same tap must not close it again
+    await expect(page.locator("#player")).toBeVisible();
+    await page.locator("#player-close").click();
+    await expect(page.locator("#player")).toBeHidden();
+  }
+  await page.locator("#bar-play").click();
+  await page.waitForTimeout(300);
+  await expect(page.locator("#player")).toBeHidden();
+});
+
+test("the small bar keeps its height while the length of a song is unknown", async ({ app }) => {
+  const { page } = app;
+  await app.play("Hello");
+  await expect.poll(app.progress).toBeGreaterThan(0.2);
+  const height = () => page.locator("#bar").evaluate((node) => node.offsetHeight);
+  const before = await height();
+  await page.locator("#bar-duration").evaluate((node) => { node.textContent = "--:--"; });
+  expect(await height()).toBe(before);
+  const { lines, clipped } = await page.locator(".bar-times").evaluate((node) => ({
+    lines: Math.max(...[...node.querySelectorAll("span")].map((span) => span.getClientRects().length)), clipped: node.scrollWidth > node.clientWidth + 1
+  }));
+  expect([lines, clipped]).toEqual([1, false]);
+});
+
+test("a song is kept after 30 seconds, on mobile data too", async ({ app, context }) => {
+  const { page } = app;
+  await context.addInitScript(() => Object.defineProperty(navigator, "connection", { value: { type: "cellular", saveData: true } }));
+  await page.reload();
+  await app.play("Hello");
+  await expect.poll(app.progress).toBeGreaterThan(0.2);
+  await page.evaluate(() => { document.querySelector("#rate-btn").click(); document.querySelector("#rate-btn").click(); document.querySelector("#rate-btn").click(); }); // twice the speed
+  const kept = () => page.evaluate(() => new Promise((resolve) => {
+    const request = indexedDB.open("TroveMediaStorage");
+    request.onsuccess = () => {
+      const all = request.result.transaction("media_info").objectStore("media_info").getAllKeys();
+      all.onsuccess = () => { request.result.close(); resolve(all.result); };
+    };
+  }));
+  expect(await kept()).toEqual([]);
+  await expect.poll(kept, { timeout: 22000 }).toContain("Hello.m4a");
+});
+
+test.describe("covers in a large library", () => {
+  const songs = Array.from({ length: 1000 }, (_, i) => `Song ${String(i).padStart(4, "0")}`);
+  test.use({ songs });
+  test("only covers that stay in view are downloaded", async ({ app, context }) => {
+    const { page, hub } = app;
+    const picture = await readFile("public/icons/icon-32x32.png");
+    const asked = new Set();
+    hub.files.push(...songs.map((name) => `covers/${name}.jpg`));
+    hub.titles = [...songs, ...songs.map(() => "")];
+    await context.route(/cdn\.test\/covers/, (route) => {
+      asked.add(decodeURIComponent(new URL(route.request().url()).pathname));
+      return route.fulfill({ headers: { "Access-Control-Allow-Origin": "*" }, contentType: "image/png", body: picture });
+    });
+    await page.locator("#menu-btn").click();
+    await page.locator("#refresh-btn").click();
+    await expect(app.row("Song 0001").locator("img")).toBeVisible();
+    const list = page.locator("#library-list");
+    const onScreen = await list.evaluate((node) => Math.ceil(node.clientHeight / 56) + 1);
+    await page.waitForTimeout(500);
+    expect(asked.size).toBeLessThanOrEqual(onScreen);
+    asked.clear();
+    await list.evaluate(async (node) => { // a quick scroll past 700 songs
+      for (let i = 0; i < 70; i += 1) {
+        node.scrollTop += 560;
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      }
+    });
+    await expect(app.row("Song 0702").locator("img")).toBeVisible();
+    await page.waitForTimeout(500);
+    expect(asked.size).toBeLessThanOrEqual(onScreen + 6);
+  });
+});
+
 test("videos use the video screen, songs the cover", async ({ app, hub }) => {
   const { page } = app;
   hub.files.push("Clip.mp4");

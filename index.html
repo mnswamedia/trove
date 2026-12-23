@@ -68,11 +68,11 @@
     </main>
 
     <aside id="bar" hidden aria-label="Player" class="bar">
-      <div id="bar-content" class="flex items-center gap-2 sm:gap-4">
+      <div id="bar-content" class="relative flex items-center gap-2 sm:gap-4">
         <button id="bar-open" type="button" class="relative flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-subtle text-muted" aria-label="Open player" title="Open player"><i data-icon="music" class="w-5 h-5"></i><img id="bar-cover" alt="" hidden class="absolute inset-0 h-full w-full object-cover"></button>
         <div class="min-w-0 flex-1">
-          <div class="flex cursor-pointer items-baseline gap-2"><span id="bar-title" class="truncate text-sm font-semibold text-heading"></span><span id="bar-artist" class="hidden shrink truncate text-xs text-faint sm:inline"></span></div>
-          <div class="flex items-center gap-2 font-mono text-[11px] text-faint" data-no-swipe><span id="bar-time">0:00</span><input id="bar-seek" type="range" min="0" max="100" step="any" value="0" class="slider !h-5" aria-label="Position"><span id="bar-duration">0:00</span></div>
+          <div class="flex items-baseline gap-2"><span id="bar-title" class="truncate text-sm font-semibold text-heading"></span><span id="bar-artist" class="hidden shrink truncate text-xs text-faint sm:inline"></span></div>
+          <div class="bar-times"><span id="bar-time">0:00</span><span class="sm:hidden">/</span><input id="bar-seek" type="range" min="0" max="100" step="any" value="0" class="slider" aria-label="Position"><span id="bar-duration">0:00</span><span id="bar-by"></span></div>
         </div>
         <div class="flex shrink-0 items-center">
           <button id="bar-prev" type="button" class="btn-icon hidden xs:inline-flex" title="Previous song" aria-label="Previous song"><i data-icon="skip-back" class="w-4 h-4"></i></button>
@@ -253,7 +253,7 @@
           <div class="card flex items-center justify-between gap-3 p-3"><label for="set-crossfade" class="label">Crossfade</label><select id="set-crossfade" class="input w-auto"><option value="0">Off</option><option value="2">2 seconds</option><option value="3">3 seconds</option><option value="5">5 seconds</option></select></div>
         </div></section>
       <section class="flex flex-col gap-3 border-t border-line pt-5"><h3 class="section-title">Storage on this device</h3>
-        <label class="card flex cursor-pointer items-start gap-2.5 p-3"><input id="set-autosave" type="checkbox" class="mt-0.5 h-4 w-4 accent-accent"><span class="flex flex-col"><span class="label">Keep songs you listen to</span><span class="hint">Saves them on Wi-Fi so they start at once and work offline. The oldest make room for new ones.</span></span></label>
+        <label class="card flex cursor-pointer items-start gap-2.5 p-3"><input id="set-autosave" type="checkbox" class="mt-0.5 h-4 w-4 accent-accent"><span class="flex flex-col"><span class="label">Keep songs you listen to</span><span class="hint">Saves them on any network, mobile data too, so they start at once and work offline. The oldest make room for new ones.</span></span></label>
         <div class="flex items-center gap-3"><label for="set-limit" class="label shrink-0">Space for these</label><input id="set-limit" type="range" min="250" max="5000" step="250" class="slider"><span id="set-limit-label" class="w-16 shrink-0 whitespace-nowrap text-right font-mono text-xs text-muted"></span></div>
         <div id="storage-actions" class="flex flex-col divide-y divide-line rounded-xl border border-line"></div></section>
       <section class="flex flex-col gap-3 border-t border-line pt-5"><h3 class="section-title">Playlists backup</h3>

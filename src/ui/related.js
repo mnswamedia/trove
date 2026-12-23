@@ -4,13 +4,13 @@ import { createSheet } from "../lib/sheet.js";
 import { toast } from "../lib/toast.js";
 import { api } from "../services/api.js";
 import { startIngest } from "../services/ingest.js";
-import { library } from "../services/library.js";
+import { findVideoId, library } from "../services/library.js";
 import { playFrom, state } from "../player/player.js";
 import { playNext } from "./track-menu.js";
 
 let seed = null; // the song the suggestions belong to
 let tab = "videos";
-let page = { videos: [], playlists: [], more: null };
+let page = { videoId: "", videos: [], playlists: [], more: null };
 let detail = null; // an opened YouTube playlist
 let status = null; // {loading} or {error}
 let request = null;
@@ -27,6 +27,7 @@ const sheet = createSheet($("related-sheet"), {
 });
 export const openRelated = () => sheet.open();
 
+/** `params` can be a function, for values that have to be looked up first. */
 async function ask(params, use) {
   request?.abort();
   request = new AbortController();
@@ -34,7 +35,9 @@ async function ask(params, use) {
   status = { loading: true };
   draw();
   try {
-    const answer = await api("/recommendations", { params, signal, timeout: 30000 });
+    const query = typeof params === "function" ? await params(signal) : params;
+    if (signal.aborted) return;
+    const answer = await api("/recommendations", { params: query, signal, timeout: 30000 });
     if (signal.aborted) return;
     status = null;
     use(answer);
@@ -48,18 +51,17 @@ async function ask(params, use) {
 function load(fresh = false) {
   selected.clear();
   detail = null;
-  page = { videos: [], playlists: [], more: null };
-  if (!seed?.youtubeId) {
-    status = { error: new Error("This song has no YouTube link, so there is nothing to compare it with.") };
-    return draw();
-  }
-  return ask({ videoId: seed.youtubeId, excludeShorts: true, ...(fresh && { fresh: 1 }) }, addPage);
+  page = { videoId: "", videos: [], playlists: [], more: null };
+  if (!seed) return draw();
+  const { title, artist } = seed; // the Worker searches by these if there is no video, or it is gone
+  return ask(async (signal) => ({ videoId: await findVideoId(seed, signal), title, artist, excludeShorts: true, ...(fresh && { fresh: 1 }) }), addPage);
 }
 
 function addPage(answer) {
   const known = new Set(page.videos.map((video) => video.id));
   const lists = new Set(page.playlists.map((playlist) => playlist.id));
   page = {
+    videoId: answer.videoId || page.videoId,
     videos: [...page.videos, ...(answer.videos || []).filter((video) => !known.has(video.id))],
     playlists: [...page.playlists, ...(answer.playlists || []).filter((playlist) => !lists.has(playlist.id))],
     more: answer.continuation_token || null
@@ -86,7 +88,7 @@ function draw() {
   const foot = status?.loading ? note("loader-circle", rows.length ? "" : "Looking on YouTube…")
     : status?.error ? note("circle-alert", status.error.message, "Try again", () => (detail ? openDetail(detail) : load()))
       : !rows.length ? note("search-x", "Nothing found.")
-        : !detail && page.more ? el("button", { type: "button", class: "btn mx-auto my-3 flex", onclick: () => ask({ continuation: page.more, videoId: seed.youtubeId, excludeShorts: true }, addPage) }, "Show more") : "";
+        : !detail && page.more ? el("button", { type: "button", class: "btn mx-auto my-3 flex", onclick: () => ask({ continuation: page.more, videoId: page.videoId, excludeShorts: true }, addPage) }, "Show more") : "";
   const top = $("related-body").scrollTop;
   $("related-body").replaceChildren(...rows, foot);
   $("related-body").scrollTop = top;

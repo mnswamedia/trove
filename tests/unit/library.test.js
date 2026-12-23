@@ -20,6 +20,13 @@ test("reads artist, title and video ID from a file name", () => {
   assert.deepEqual(describeFile("Time.m4a"), { artist: "", title: "Time", youtubeId: "" });
 });
 
+test("finds the video ID wherever a manifest row has one", () => {
+  const id = (row) => buildLibrary([{ path: "Hello.m4a" }], [{ path: "Hello.m4a", ...row }])[0].youtubeId;
+  assert.equal(id({ id: "", youtube_url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" }), "dQw4w9WgXcQ");
+  assert.equal(id({ thumbnail_url: "https://i.ytimg.com/vi_webp/dQw4w9WgXcQ/max.webp" }), "dQw4w9WgXcQ");
+  assert.equal(id({ id: "" }), "");
+});
+
 test("folders, sorting and search", () => {
   const { folders, files: inside } = openFolder(tracks, "rock");
   assert.deepEqual(folders.map((folder) => [folder.path, folder.count]), [["rock/live", 1]]);

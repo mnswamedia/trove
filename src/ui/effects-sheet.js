@@ -1,6 +1,7 @@
 import { $, el, setPressed, setSlider, setText } from "../lib/dom.js";
 import { createSheet } from "../lib/sheet.js";
-import { BANDS, effects, PRESETS, updateEffects } from "../player/effects.js";
+import { effects, updateEffects } from "../player/effects.js";
+import { BANDS, PRESETS } from "../player/effects-chain.js";
 import { mediaElements } from "../player/player.js";
 
 const sheet = createSheet($("effects-sheet"));

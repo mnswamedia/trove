@@ -74,11 +74,14 @@ export function rowGestures(container, { onRight, onLeft, onLongPress }) {
   });
 }
 
-/** One swipe in any of the given directions. `follow` moves an element along with the finger. */
-export function swipe(node, { left, right, up, down, tap, doubleTap, follow, threshold = 60 }) {
+/**
+ * One swipe in any of the given directions. `follow` moves an element along with the finger. A swipe
+ * never ends in a click, so elements can use normal click handlers next to this.
+ */
+export function swipe(node, { left, right, up, down, doubleTap, follow, threshold = 60 }) {
   let start = null;
   let lastTap = 0;
-  let tapTimer = 0;
+  let swipedAt = -Infinity;
   node.style.touchAction = "none";
   node.addEventListener("pointerdown", (event) => {
     if (!event.isPrimary || event.target.closest("input, [data-no-swipe]")) return;
@@ -89,7 +92,7 @@ export function swipe(node, { left, right, up, down, tap, doubleTap, follow, thr
     const dx = event.clientX - start.x;
     const dy = event.clientY - start.y;
     if (!start.axis) {
-      if (Math.hypot(dx, dy) < 10) return;
+      if (Math.hypot(dx, dy) < 16) return;
       start.axis = Math.abs(dx) > Math.abs(dy) ? "x" : "y";
       node.setPointerCapture(event.pointerId);
     }
@@ -101,25 +104,25 @@ export function swipe(node, { left, right, up, down, tap, doubleTap, follow, thr
     const dx = event.clientX - x;
     const dy = event.clientY - y;
     start = null;
+    if (axis) swipedAt = event.timeStamp;
     if (follow && axis === "x") moveTo(follow, "none");
     if (event.type === "pointercancel") return;
     if (axis === "x" && dx <= -threshold) left?.();
     else if (axis === "x" && dx >= threshold) right?.();
     else if (axis === "y" && dy <= -threshold) up?.();
     else if (axis === "y" && dy >= threshold) down?.();
-    else if (!axis && !event.target.closest("button")) onTap(event);
+    else if (!axis && doubleTap) onTap(event);
   };
   const onTap = (event) => {
-    if (!doubleTap) return tap?.(event);
-    clearTimeout(tapTimer);
-    if (event.timeStamp - lastTap < 300) {
-      lastTap = 0;
-      doubleTap(event);
-      return;
-    }
-    lastTap = event.timeStamp;
-    if (tap) tapTimer = setTimeout(() => tap(event), 300);
+    const isDouble = event.timeStamp - lastTap < 300;
+    lastTap = isDouble ? 0 : event.timeStamp;
+    if (isDouble) doubleTap(event);
   };
+  node.addEventListener("click", (event) => {
+    if (event.timeStamp - swipedAt > 300) return;
+    event.stopPropagation();
+    event.preventDefault();
+  }, true);
   node.addEventListener("pointerup", end);
   node.addEventListener("pointercancel", end);
 }

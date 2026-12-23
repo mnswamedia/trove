@@ -11,7 +11,7 @@ const FILES = ["__FILES__"];
 const SHELL = `trove-shell-${VERSION}`;
 const COVERS = "trove-covers";
 const SHARED = "trove-shared";
-const MAX_COVERS = 800;
+const MAX_COVERS = 1500;
 const SCOPE = new URL(self.registration.scope).pathname;
 
 self.addEventListener("install", (event) => {
@@ -48,7 +48,7 @@ self.addEventListener("fetch", (event) => {
 
   if (request.method === "POST" && path === "share") return event.respondWith(receiveShare(request));
   if (request.method !== "GET") return;
-  if (path.startsWith("files/covers/")) return event.respondWith(cover(request, path.slice("files/covers/".length)));
+  if (path.startsWith("files/covers/")) return event.respondWith(cover(event, path.slice("files/covers/".length)));
   if (path.startsWith("files/")) return event.respondWith(fromLibrary(request, path.slice("files/".length)));
   event.respondWith(appFile(request));
 });
@@ -121,15 +121,20 @@ async function fromLibrary(request, encodedPath, retry = true) {
   }
 }
 
-async function cover(request, encodedPath) {
+async function cover(event, encodedPath) {
+  const { request } = event;
   const cache = await caches.open(COVERS);
   const cached = await cache.match(request.url, { ignoreVary: true });
   if (cached) return cached;
   const response = await fromLibrary(request, encodedPath);
-  if (response.ok) {
-    await cache.put(request.url, new Response(response.clone().body, { headers: { "Content-Type": "image/jpeg" } }));
-    const keys = await cache.keys();
-    if (keys.length > MAX_COVERS) await Promise.all(keys.slice(0, keys.length - MAX_COVERS).map((key) => cache.delete(key)));
-  }
+  if (response.ok) event.waitUntil(keepCover(cache, request.url, response.clone()).catch(() => {})); // the picture does not wait for this
   return response;
+}
+
+let coversAdded = 0;
+async function keepCover(cache, url, response) {
+  await cache.put(url, new Response(response.body, { headers: { "Content-Type": "image/jpeg" } }));
+  if (coversAdded++ % 25) return; // counting them all is slow, so not every time
+  const keys = await cache.keys();
+  await Promise.all(keys.slice(0, Math.max(0, keys.length - MAX_COVERS)).map((key) => cache.delete(key)));
 }

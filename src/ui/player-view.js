@@ -28,11 +28,12 @@ function draw() {
   const video = track.kind === "video";
   setText($("bar-title"), track.title);
   setText($("bar-artist"), track.artist);
+  setText($("bar-by"), track.artist && `· ${track.artist}`);
   setText($("player-title"), track.title);
   setText($("player-artist"), track.artist);
   setText($("player-source"), track.folder ? `Library / ${track.folder}` : "Library");
-  showCover($("bar-cover"), track);
-  if (sheet.isOpen) showCover($("player-cover"), track);
+  showCover($("bar-cover"), track, { now: true });
+  if (sheet.isOpen) showCover($("player-cover"), track, { now: true });
   document.title = playing ? `${track.title}${track.artist ? ` · ${track.artist}` : ""}` : "Trove";
 
   for (const button of [$("bar-play"), $("player-play")]) {
@@ -150,7 +151,8 @@ export function startPlayerView() {
   click(["bar-prev", "player-prev"], player.previous);
   click(["bar-next", "player-next"], player.next);
   click(["bar-like", "player-like"], like);
-  click(["bar-open", "bar-expand"], openPlayer);
+  // Anywhere on the bar opens the player, except on the slider and the other buttons.
+  $("bar").addEventListener("click", ({ target }) => { if (!target.closest("input, button:not(#bar-open, #bar-expand)")) openPlayer(); });
   click("shuffle-btn", player.toggleShuffle);
   click("repeat-btn", player.cycleRepeat);
   click("loop-btn", player.markLoop);
@@ -179,7 +181,7 @@ export function startPlayerView() {
 
   const forward = () => player.next();
   const back = () => player.previous({ always: true });
-  swipe($("bar"), { up: openPlayer, left: forward, right: back, tap: openPlayer, follow: $("bar-content") });
+  swipe($("bar"), { up: openPlayer, left: forward, right: back, follow: $("bar-content") });
   swipe($("cover-stage"), {
     left: forward, right: back, down: sheet.close, follow: $("cover-stage").firstElementChild,
     doubleTap: (event) => skipBy(event.clientX < innerWidth / 2 ? -10 : 10)

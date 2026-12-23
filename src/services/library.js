@@ -2,7 +2,7 @@ import { emitter } from "../lib/emitter.js";
 import * as db from "./db.js";
 import { fetchFile, listFiles } from "./files.js";
 import { settings } from "./settings.js";
-import { buildLibrary } from "./tracks.js";
+import { buildLibrary, metadataPath, videoIdOf } from "./tracks.js";
 
 export const library = {
   tracks: [],
@@ -61,6 +61,20 @@ export function refreshLibrary() {
     }
   })();
   return refreshing;
+}
+
+/**
+ * The YouTube video of a song, or "". Songs from before the manifest have no ID there, but their own
+ * metadata file usually knows it.
+ */
+export async function findVideoId(track, signal) {
+  if (track.youtubeId) return track.youtubeId;
+  try {
+    const info = await (await fetchFile(metadataPath(track), AbortSignal.any([signal, AbortSignal.timeout(8000)]))).json();
+    track.youtubeId = videoIdOf(info);
+    if (track.youtubeId) library.byVideoId.set(track.youtubeId, track);
+  } catch (_) {} // the Worker can still search by title
+  return track.youtubeId;
 }
 
 export function forgetLibrary() {

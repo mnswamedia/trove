@@ -722,6 +722,26 @@ async function fetchRelated(target, videoId, excludeShorts) {
   };
 }
 
+async function searchVideo(query) {
+  const data = await innertube("search", { context: CONTEXT, query, params: "EgIQAQ==" }); // videos only
+  for (const [node] of walk(data.contents)) {
+    const id = node.videoRenderer?.videoId || (node.lockupViewModel?.contentType === "LOCKUP_CONTENT_TYPE_VIDEO" && node.lockupViewModel.contentId);
+    if (VIDEO_ID_RE.test(id || "")) return id;
+  }
+  return "";
+}
+
+/** Uses the song's own video. Without one, or if YouTube has removed it, the best match for the title. */
+async function relatedTo(videoId, query, excludeShorts) {
+  if (videoId) {
+    const result = await fetchRelated({ videoId }, videoId, excludeShorts);
+    if (result.videos.length || !query) return result;
+  }
+  const found = await searchVideo(query);
+  if (found && found !== videoId) return fetchRelated({ videoId: found }, found, excludeShorts);
+  return { success: true, videoId: videoId || "", videos: [], playlists: [], tags: [], continuation_token: null };
+}
+
 function extractVideoId(raw) {
   if (!raw) return null;
   const trimmed = String(raw).trim();
@@ -739,7 +759,7 @@ function extractVideoId(raw) {
 }
 
 /**
- * GET /recommendations?videoId=      Related songs and playlists
+ * GET /recommendations?videoId=&title=&artist=   Related songs and playlists. The title is enough.
  * GET /recommendations?continuation= The next page of those
  * GET /recommendations?playlistId=   Songs in a YouTube playlist
  */
@@ -751,11 +771,12 @@ export async function handleRecommendations(request, env, url, ctx) {
   const continuation = params.get("continuation");
   const playlistId = params.has("playlistId") ? extractPlaylistId(params.get("playlistId")) : null;
   const videoId = extractVideoId(params.get("videoId"));
-  if (!continuation && !playlistId && !videoId) throw new HttpError(400, "Send a videoId, playlistId or continuation.");
+  const query = params.get("title") ? str(`${params.get("artist") || ""} ${params.get("title")}`.trim(), 200) : "";
+  if (!continuation && !playlistId && !videoId && !query) throw new HttpError(400, "Send a videoId, title, playlistId or continuation.");
 
   const excludeShorts = params.get("excludeShorts") === "true";
   const cachePath = `/recommendations/v2?${new URLSearchParams({
-    id: playlistId || videoId || "", kind: playlistId ? "playlist" : "video", excludeShorts
+    id: playlistId || videoId || query, kind: playlistId ? "playlist" : videoId ? "video" : "title", excludeShorts
   })}`;
   const cacheable = !continuation;
   if (cacheable && !params.has("fresh")) {
@@ -767,11 +788,12 @@ export async function handleRecommendations(request, env, url, ctx) {
   try {
     if (continuation) result = await fetchRelated({ continuation: str(continuation, 8000) }, videoId, excludeShorts);
     else if (playlistId) result = await fetchPlaylistTracks(playlistId);
-    else result = await fetchRelated({ videoId }, videoId, excludeShorts);
+    else result = await relatedTo(videoId, query, excludeShorts);
   } catch (err) {
     console.warn("YouTube request failed:", err);
     throw new HttpError(502, "YouTube did not answer. Try again.");
   }
-  if (cacheable) putAuthorizedEdgeCache(cachePath, result, 3600, ctx, env, url.origin);
-  return jsonResponse(result, 200, cacheable ? 900 : 0);
+  const found = result.videos?.length || result.tracks?.length;
+  if (cacheable && found) putAuthorizedEdgeCache(cachePath, result, 3600, ctx, env, url.origin);
+  return jsonResponse(result, 200, cacheable && found ? 900 : 0);
 }

@@ -317,3 +317,22 @@ test("songs left at the end of a run can be told apart from failed ones", async 
   await update({ event: "run_ended" });
   assert.deepEqual((await call("GET", "/ingest/status")).items.map((item) => item.status), ["failed", "skipped_unavailable", "not_started"]);
 });
+
+test("recommendations fall back to a search by title", async () => {
+  const card = (id) => ({ compactVideoRenderer: { videoId: id, title: { simpleText: `Title ${id}` } } });
+  const next = (ids) => ({ contents: { twoColumnWatchNextResults: { secondaryResults: { results: ids.map(card) } } } });
+  globalThis.fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    github.calls.push(body);
+    if (String(url).includes("/search")) return Response.json({ contents: [{ videoRenderer: { videoId: "found000001" } }] });
+    return Response.json(next(body.videoId === "gone0000001" ? [] : ["other000001"]));
+  };
+  const known = await call("GET", "/recommendations?videoId=dQw4w9WgXcQ&title=Hello&artist=Adele");
+  assert.deepEqual([known.videoId, known.videos.map((video) => video.id), github.calls.length], ["dQw4w9WgXcQ", ["other000001"], 1]);
+  for (const videoId of ["", "gone0000001"]) {
+    const result = await call("GET", `/recommendations?videoId=${videoId}&title=Hello&artist=Adele`);
+    assert.deepEqual([result.videoId, result.videos.length], ["found000001", 1]);
+  }
+  assert.equal(github.calls.find((body) => body.query).query, "Adele Hello");
+  assert.equal((await call("GET", "/recommendations?videoId=")).status, 400);
+});

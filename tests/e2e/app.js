@@ -75,9 +75,10 @@ export const test = base.extend({
       if (Number(url.searchParams.get("Expires")) * 1000 < Date.now()) return route.fulfill({ status: 403, headers: cors });
       if (path === "downloads.json") {
         return route.fulfill({ headers: cors, json: hub.files.map((file, i) => ({
-          id: hub.titles[i] === "New Song" ? hub.newId : `video${String(i).padStart(6, "0")}`, path: file, title: hub.titles[i], artist: `Artist ${i}`, duration_seconds: seconds, ingested_at: 1.79e9 - i * 86400
+          id: hub.noIds ? "" : hub.titles[i] === "New Song" ? hub.newId : `video${String(i).padStart(6, "0")}`, path: file, title: hub.titles[i], artist: `Artist ${i}`, duration_seconds: seconds, ingested_at: 1.79e9 - i * 86400
         })) });
       }
+      if (path.startsWith("metadata/")) return route.fulfill({ headers: cors, json: hub.metadata || {} });
       if (hub.slow.has(path)) await new Promise((resolve) => setTimeout(resolve, 1500));
       const range = /bytes=(\d+)-(\d*)/.exec(request.headers().range || "");
       const from = Number(range?.[1] || 0);
