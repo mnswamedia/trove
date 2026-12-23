@@ -41,10 +41,17 @@ async function change(path, options) {
   libraryChanged.emit();
 }
 
-export const editTrack = (track, { title, artist, album }) => change("/library/edit", { method: "PUT", body: { path: track.path, title, artist, album } });
 export const setOwnCover = (track, image) => change("/library/cover", { method: "PUT", body: { path: track.path, image }, timeout: 45000 });
-export const moveToTrash = (tracks) => change("/library/trash", { body: { paths: tracks.map((track) => track.path) } });
-export const restoreFromTrash = (tracks) => change("/library/restore", { body: { paths: tracks.map((track) => track.path) } });
+
+const AT_ONCE = 500; // the Worker takes no more
+async function inParts(list, send) {
+  for (let start = 0; start < list.length; start += AT_ONCE) await send(list.slice(start, start + AT_ONCE));
+}
+const pathsOf = (tracks) => tracks.map((track) => track.path);
+/** `songs` are {path, title, artist, album}. An empty value brings back the original. */
+export const editTracks = (songs) => inParts(songs, (part) => change("/library/edit", { method: "PUT", body: { songs: part } }));
+export const moveToTrash = (tracks) => inParts(tracks, (part) => change("/library/trash", { body: { paths: pathsOf(part) } }));
+export const restoreFromTrash = (tracks) => inParts(tracks, (part) => change("/library/restore", { body: { paths: pathsOf(part) } }));
 
 /** Deletes songs in the trash from Hugging Face. A cover that another song also uses stays. */
 export async function deleteForever(tracks) {

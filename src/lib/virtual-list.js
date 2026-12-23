@@ -59,6 +59,12 @@ export class VirtualList {
     this.update(row, row.item, index);
   }
 
+  /** Scrolls just enough to show a row that is below the visible part. */
+  reveal(index) {
+    const hidden = (index + 1) * this.rowHeight - this.scroller.scrollTop - this.scroller.clientHeight;
+    if (index >= 0 && hidden > 0) this.scroller.scrollTop += hidden;
+  }
+
   scrollTo(index) {
     const middle = (this.scroller.clientHeight - this.rowHeight) / 2;
     this.scroller.scrollTop = Math.max(0, index * this.rowHeight - middle);

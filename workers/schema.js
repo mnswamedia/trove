@@ -150,6 +150,25 @@ const MIGRATIONS = [
        result_json TEXT NOT NULL,
        created_at INTEGER NOT NULL
      ) WITHOUT ROWID`
+  ]],
+  ["0005_tags.sql", [
+    // `source` changes with the title and artist. `edited` rows were corrected by hand.
+    `CREATE TABLE track_tags (
+       path TEXT PRIMARY KEY,
+       tags_json TEXT NOT NULL,
+       source TEXT NOT NULL,
+       edited INTEGER NOT NULL DEFAULT 0,
+       updated_at INTEGER NOT NULL
+     ) WITHOUT ROWID`,
+    `CREATE TABLE tag_state (
+       id INTEGER PRIMARY KEY CHECK (id = 1),
+       approved INTEGER NOT NULL DEFAULT 0,
+       automatic INTEGER NOT NULL DEFAULT 1,
+       day TEXT NOT NULL DEFAULT '',
+       calls INTEGER NOT NULL DEFAULT 0,
+       failed_at INTEGER
+     )`,
+    `INSERT INTO tag_state (id) VALUES (1)`
   ]]
 ];
 

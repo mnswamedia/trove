@@ -2,7 +2,7 @@
  * Trove API on Cloudflare Workers.
  *
  * Secrets: API_KEY (the password of the app), HF_TOKEN (the library, read and write), GH_TOKEN (to start
- * downloads), GEMINI_API_KEY (optional, for AI lyrics), YOUTUBE_API_KEY (optional, for YouTube search).
+ * downloads), GEMINI_API_KEY (optional, for AI lyrics and song tags), YOUTUBE_API_KEY (optional, for YouTube search).
  * Database: D1 binding "DB". The Worker creates and updates the tables itself, see schema.js.
  */
 import { HttpError, handleCors, jsonResponse, requireApiKey } from "./common.js";
@@ -14,6 +14,7 @@ import { cleanUpHistory, handleMetrics } from "./routes/metrics.js";
 import { handlePlayback } from "./routes/playback.js";
 import { handlePlaylists } from "./routes/playlists.js";
 import { handleRecommendations } from "./routes/recommendations.js";
+import { handleTags } from "./routes/tags.js";
 import { ensureSchema } from "./schema.js";
 
 const ROUTES = {
@@ -24,7 +25,8 @@ const ROUTES = {
   ingest: handleIngest,
   files: handleFiles,
   library: handleLibrary,
-  playback: handlePlayback
+  playback: handlePlayback,
+  tags: handleTags
 };
 
 async function route(request, env, ctx) {

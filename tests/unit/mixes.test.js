@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { PlayQueue } from "../../src/player/play-queue.js";
-import { artistsOf, groupSongs, pickSimilar, songsForRules } from "../../src/services/mixes.js";
+import { artistsOf, groupSongs, moodMixes, pickSimilar, songsForRules } from "../../src/services/mixes.js";
 import { applyEdits, buildLibrary } from "../../src/services/tracks.js";
 
 const DAY = 86400000;
@@ -61,4 +61,25 @@ test("corrections and the trash are applied over the files", () => {
   const { tracks, trash } = applyEdits(files, [{ path: "A.m4a", title: "New", artist: "", album: "", cover_at: 7, trashed_at: null }, { path: "B.m4a", trashed_at: 5 }, { path: "gone", title: "x" }]);
   assert.deepEqual(tracks.map((track) => [track.title, track.artist, track.cover, track.search.includes("new"), track.original.title]), [["New", "Who", "own/7/A.m4a", true, "Old"]]);
   assert.deepEqual(paths(trash), ["B.m4a"]);
+});
+
+const tag = (extra) => ({ mood: ["calm"], energy: 2, good_for: [], language: "Hindi", decade: "2000s", style: ["film"], vocals: "male", version: "original", confidence: "high", ...extra });
+
+test("smart playlists and mixes choose by tags", () => {
+  const tracks = Array.from({ length: 12 }, (_, i) => song(`s${i}`));
+  const tags = new Map(tracks.slice(0, 11).map((track, i) => [track.path, tag(i < 10 ? {} : { mood: ["romantic"], energy: 4, language: "Telugu" })]));
+  const run = (rules) => paths(songsForRules(rules, tracks, { tags, now }));
+  assert.deepEqual(run({ language: "Telugu" }), ["s10"]);
+  assert.deepEqual(run({ mood: ["romantic", "sad"], energy: [4, 5] }), ["s10"]);
+  assert.equal(run({ energy: [1, 3], style: "film" }).length, 10);
+  assert.equal(run({}).length, 12); // untagged songs stay in lists that ask for no tags
+  assert.deepEqual(moodMixes(tracks, { tags, now }).map((mix) => [mix.name, mix.tracks.length]), [["Calm", 10]]);
+  assert.deepEqual(moodMixes(tracks, { tags: new Map(), now }), []);
+});
+
+test("songs of the same mood and energy follow each other", () => {
+  const tracks = [song("seed"), ...Array.from({ length: 20 }, (_, i) => song(`${i % 2 ? "calm" : "loud"}${i}`, { artist: `A${i}` }))];
+  const tags = new Map(tracks.map((track) => [track.path, track.path.startsWith("loud") ? tag({ mood: ["energetic"], energy: 5, language: "English" }) : tag()]));
+  const next = pickSimilar(tracks[0], tracks, { tags, now, count: 10, random: () => 0.5 });
+  assert.ok(next.every((track) => track.path.startsWith("calm")));
 });

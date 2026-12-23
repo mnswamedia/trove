@@ -7,7 +7,9 @@ import { inKeptPlaylist } from "../services/keep.js";
 import { artistsOf } from "../services/mixes.js";
 import { library } from "../services/library.js";
 import { isPlayable } from "../services/tracks.js";
-import { plural } from "../lib/format.js";
+import { formatBytes, plural } from "../lib/format.js";
+import { confirmAction } from "./confirm.js";
+import { openTags } from "./tags-sheet.js";
 import { openEditor, trash } from "./track-editor.js";
 
 const menu = createSheet($("track-sheet"));
@@ -21,6 +23,44 @@ export function addToQueue(track) {
   if (itemsOf(QUEUE).some((item) => item.path === track.path)) return toast("Already in the queue.");
   addToPlaylist(QUEUE, [track]);
   return toast(`Added "${track.title}" to the queue.`);
+}
+
+export function queueAll(tracks) {
+  const queued = new Set(itemsOf(QUEUE).map((item) => item.path));
+  const added = tracks.filter((track) => !queued.has(track.path));
+  if (added.length) addToPlaylist(QUEUE, added);
+  toast(added.length ? `Added ${plural(added.length, "song")} to the queue.` : "Already in the queue.");
+}
+
+const BIG = 500 * 1024 ** 2;
+/** Downloads songs one after the other, or removes them if all of them are here already. */
+export async function keepAllOffline(tracks, { onStart }) {
+  const missing = tracks.filter((track) => !isDownloaded(track.path));
+  if (!missing.length) {
+    const free = tracks.filter((track) => !inKeptPlaylist(track.path));
+    onStart();
+    await removeOffline(free.map((track) => track.path));
+    return toast(free.length === tracks.length ? `Removed ${plural(free.length, "song")} from this device.`
+      : `Removed ${plural(free.length, "song")}. The others are in a playlist that you keep on this device.`);
+  }
+  const size = missing.reduce((sum, track) => sum + track.size, 0);
+  if (size > BIG && !await confirmAction("Keep on this device?", `${plural(missing.length, "song")} will be downloaded, ${formatBytes(size)} in all.`, "Download")) return undefined;
+  onStart();
+  toast(`Downloading ${plural(missing.length, "song")}…`);
+  let failed = 0;
+  let inARow = 0;
+  for (const [index, track] of missing.entries()) {
+    try {
+      await saveOffline(track, { pinned: true });
+      inARow = 0;
+    } catch (err) {
+      if (err.name === "QuotaExceededError") return toast(`There is not enough space on this device. ${plural(index - failed, "song")} saved.`, { duration: 6000 });
+      failed += 1;
+      inARow += 1;
+      if (inARow === 3) return toast(`The downloads stopped, because they keep failing. ${plural(index + 1 - failed, "song")} saved.`, { duration: 6000 });
+    }
+  }
+  return toast(failed ? `${plural(missing.length - failed, "song")} saved, ${failed} failed.` : `${plural(missing.length, "song")} ready offline.`);
 }
 
 export async function keepOffline(track) {
@@ -59,6 +99,7 @@ export function openTrackMenu(track, { onPlay, extra = [] } = {}) {
     track.youtubeId && ["external-link", "Open on YouTube", () => window.open(`https://www.youtube.com/watch?v=${track.youtubeId}`, "_blank", "noopener")],
     track.youtubeId && ["link", "Copy YouTube link", () => copy(`https://youtu.be/${track.youtubeId}`)],
     known && playable && ["pencil", "Edit details", () => openEditor(track)],
+    known && track.kind === "music" && ["tags", "Edit tags", () => openTags([track])],
     known && ["trash-2", "Move to trash", () => trash(track)],
     ...extra
   ].filter(Boolean);
@@ -77,10 +118,12 @@ export async function copy(text, message = "Copied.") {
 }
 
 let picked = [];
+let onPicked;
 const picker = createSheet($("picker-sheet"), { onOpen: drawPicker });
 
-export function openPicker(tracks) {
+export function openPicker(tracks, { onDone } = {}) {
   picked = tracks;
+  onPicked = onDone;
   setText($("picker-subtitle"), tracks.length === 1 ? tracks[0].title : plural(tracks.length, "song"));
   picker.open();
 }
@@ -101,6 +144,7 @@ playlistsChanged.on(() => { if (picker.isOpen) drawPicker(); });
 
 function done(name) {
   picker.close();
+  onPicked?.();
   toast(`Saved to "${name}".`);
 }
 

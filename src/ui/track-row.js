@@ -28,7 +28,7 @@ export function createRow({ onOpen, trailing = [], like = true }) {
     el("button", { type: "button", class: "btn-icon", title: label, onclick: () => action(row.item) }, icon(name)));
   row.parts = parts;
   row.append(el("div", { class: "row-body" },
-    el("button", { type: "button", class: "flex h-full min-w-0 flex-1 items-center gap-3 text-left", onclick: () => onOpen(row.item) },
+    el("button", { type: "button", class: "flex h-full min-w-0 flex-1 items-center gap-3 text-left", onclick: (event) => onOpen(row.item, event) },
       el("span", { class: "row-cover" }, parts.symbol, parts.cover),
       el("span", { class: "min-w-0 flex-1" }, parts.title, parts.meta)),
     parts.saved, parts.badge, parts.size, parts.heart, parts.buttons));

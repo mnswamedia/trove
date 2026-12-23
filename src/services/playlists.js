@@ -4,6 +4,7 @@ import * as db from "./db.js";
 import { library } from "./library.js";
 import { songsForRules } from "./mixes.js";
 import { stats } from "./stats.js";
+import { trusted } from "./tags.js";
 import { applyOps, enqueue, FAVORITES, QUEUE } from "./sync-core.js";
 
 export { FAVORITES, QUEUE };
@@ -39,7 +40,7 @@ export const smartPlaylists = () => current.filter((playlist) => playlist.rules)
 export const findPlaylist = (id) => current.find((playlist) => playlist.id === id);
 export function itemsOf(id) {
   const playlist = findPlaylist(id);
-  return playlist?.rules ? songsForRules(playlist.rules, library.tracks, { stats, isLiked }) : playlist?.items || [];
+  return playlist?.rules ? songsForRules(playlist.rules, library.tracks, { stats, tags: trusted, isLiked }) : playlist?.items || [];
 }
 export const isLiked = (path) => likedPaths.has(path);
 

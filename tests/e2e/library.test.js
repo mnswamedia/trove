@@ -257,3 +257,188 @@ test("the player bar stays at the bottom of the window", async ({ app }) => {
   await page.evaluate(() => { document.body.style.height = "200vh"; document.body.scrollTop = 80; document.documentElement.scrollTop = 80; });
   expect(await gap()).toBe(before);
 });
+
+test("several songs can be changed at once", async ({ app }) => {
+  const { page } = app;
+  const row = (name) => app.row(name).locator("button").first();
+  const count = page.locator("#select-count");
+  const select = async (...names) => {
+    await app.row(names[0]).getByTitle("More").click();
+    await page.getByRole("menuitem", { name: "Select songs" }).click();
+    for (const name of names.slice(1)) await row(name).click();
+    await expect(count).toHaveText(`${names.length} selected`);
+  };
+  await select("Hello", "Time");
+  await expect(page.locator("#bar")).toBeHidden(); // a tap selects and does not play
+  await page.locator("#search").fill("perf");
+  await expect(app.row("Hello")).toHaveCount(0);
+  await row("Perfect").click();
+  await expect(count).toHaveText("3 selected");
+  await page.locator("#search-clear").click();
+  await expect(row("Hello")).toHaveAttribute("aria-pressed", "true");
+
+  await page.locator("#select-edit").click();
+  await expect(page.locator("#group-edit-artist")).toHaveValue("");
+  await page.locator("#group-edit-album").fill("Best of");
+  await page.locator("#group-edit-save").click();
+  await expect(page.locator("#select-bar")).toBeHidden();
+  await tab(page, "albums");
+  await expect(app.row("Best of")).toContainText("3 songs");
+  await page.locator("#toast").getByRole("button", { name: "Undo" }).click();
+  await expect(app.row("Best of")).toHaveCount(0);
+  await tab(page, "songs");
+  await expect(app.row("Hello")).toContainText("Artist 2"); // other details stay
+
+  await select("Hello", "Time");
+  await page.locator("#select-playlist").click();
+  await page.locator("#picker-name").fill("Both");
+  await page.locator("#picker-form").getByRole("button").click();
+  await expect(page.locator("#toast")).toContainText('Saved to "Both"');
+  await expect(page.locator("#select-bar")).toBeHidden();
+
+  await select("Hello", "Time");
+  await page.locator("#select-keep").click();
+  await expect(page.locator("#toast")).toContainText("2 songs ready offline");
+
+  await select("Hello", "Time");
+  await expect(page.locator("#select-keep")).toContainText("Remove");
+  await page.locator("#select-trash").click();
+  await expect(app.row("Hello")).toHaveCount(0);
+  await expect(page.locator("#select-bar")).toBeHidden();
+  await page.locator("#toast").getByRole("button", { name: "Undo" }).click();
+  await expect(app.row("Time")).toBeVisible();
+
+  await select("Hello");
+  await page.locator("#select-all").click();
+  await expect(count).toHaveText("8 selected");
+  await page.locator("#select-all").click();
+  await expect(page.locator("#select-bar")).toBeHidden();
+});
+
+test("a mouse selects with Ctrl and Shift, and scrolls Home with arrows", async ({ app }, info) => {
+  test.skip(info.project.name !== "desktop", "mouse only");
+  const { page, hub } = app;
+  const rows = page.locator("#library-list .row:visible");
+  const click = (index, ...modifiers) => rows.nth(index).locator("button").first().click({ modifiers });
+  const titles = await rows.locator(".text-heading").allTextContents();
+  await app.row(titles[1]).locator("button").first().click({ modifiers: ["Control"] });
+  await app.row(titles[4]).locator("button").first().click({ modifiers: ["Shift"] });
+  await expect(page.locator("#select-count")).toHaveText("4 selected");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#select-bar")).toBeHidden();
+  await click(0);
+  await expect(page.locator("#bar")).toBeVisible();
+
+  for (const [i, title] of ["Hello", "Time", "Perfect"].entries()) await listen(hub, `${title}.m4a`, 5 - i, i);
+  await page.setViewportSize({ width: 700, height: 800 });
+  await tab(page, "home");
+  const shelf = page.getByRole("region", { name: "Recently added" });
+  const [back, on] = [shelf.getByTitle("Scroll back"), shelf.getByTitle("Scroll on")];
+  await expect(back).toBeHidden();
+  await on.click();
+  await expect.poll(() => shelf.locator(".shelf").evaluate((node) => node.scrollLeft)).toBeGreaterThan(100);
+  await expect(back).toBeVisible();
+});
+
+/** Stands in for Gemini: every third song is a party song, and the last one of the trial is unknown. */
+function gemini(hub) {
+  const calls = [];
+  hub.env.GEMINI_API_KEY = "g";
+  hub.internet = (url, init) => {
+    if (!url.includes("generativelanguage")) return new Response("{}", { status: 404 });
+    const songs = JSON.parse(init.body).contents[0].parts[0].text.split("\n").slice(1).map((line) => JSON.parse(line));
+    calls.push(songs.map((item) => item.title));
+    const party = { mood: ["energetic"], energy: 5, good_for: ["party", "dance"], language: "Punjabi", decade: "2010s", style: ["bhangra"], vocals: "male", version: "original", confidence: "high" };
+    const calm = { ...party, mood: ["calm", "romantic"], energy: 2, good_for: ["rain"], language: "Hindi", style: ["film"] };
+    const answer = songs.map(({ id, title }) => ({ id, ...(Number(title.slice(5)) % 3 ? calm : party), ...(title === "Song 13" && { confidence: "low" }) }));
+    return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(answer) }] } }] });
+  };
+  return calls;
+}
+const names = (from, to) => Array.from({ length: to - from }, (_, i) => `Song ${from + i}`);
+
+test.describe("song tags", () => {
+  test.use({ songs: names(10, 60) });
+  const openSettings = async (page) => {
+    await page.locator("#menu-btn").click();
+    await page.locator('[data-open="settings"]').click();
+  };
+
+  test("a trial first, then the rest, then new songs by themselves", async ({ app }) => {
+    const { page, hub } = app;
+    const calls = gemini(hub);
+    await openSettings(page);
+    const button = page.locator("#tag-btn");
+    await expect(button).toHaveText("Tag untagged songs (50)");
+    await expect(page.locator("#tag-auto-box")).toBeHidden();
+    await button.click();
+    await expect(page.locator("#tag-review-title")).toHaveText("Check the first tags");
+    await expect(page.locator("#tag-review-body button")).toHaveCount(40);
+    expect(calls.map((list) => list.length)).toEqual([40]);
+
+    await page.locator("#tag-review-body button").filter({ hasText: "Song 11" }).click();
+    const mood = page.locator("#tags-body").getByRole("group", { name: "Mood" });
+    await expect(mood.getByRole("button", { name: "Calm" })).toHaveAttribute("aria-pressed", "true");
+    await mood.getByRole("button", { name: "Calm" }).click();
+    await mood.getByRole("button", { name: "Nostalgic" }).click();
+    await page.locator("#tags-save").click();
+    await expect(page.locator("#tag-review-body button").filter({ hasText: "Song 11" })).toContainText("Romantic · nostalgic");
+
+    await page.locator("#tag-review-go").click();
+    await expect(page.locator("#tag-status")).toHaveText("50 songs tagged.");
+    expect(calls.map((list) => list.length)).toEqual([40, 10]);
+    await expect(page.locator("#tag-looks")).toHaveText("1 needs a look");
+    await expect(page.locator("#set-tags")).toBeChecked();
+    await page.goBack();
+
+    await tab(page, "home");
+    await page.locator(".home-card").filter({ hasText: "Party" }).click();
+    await expect(page.locator("#group-name")).toHaveText("Party");
+    await expect(page.locator("#group-count")).toHaveText("16 songs");
+    await page.goBack();
+    await expect(page.locator("#home")).toBeVisible();
+
+    await page.locator("#playlists-btn").click();
+    await page.locator('#playlists-sheet [data-tab="playlists"]').click();
+    await page.getByRole("button", { name: "New", exact: true }).click();
+    await page.locator("#smart-name").fill("Bhangra");
+    await page.locator("#smart-tags summary").click();
+    await page.locator("#smart-language").selectOption("Punjabi");
+    await expect(page.locator("#smart-count")).toContainText("16 songs right now");
+    await page.locator("#smart-form").getByRole("button", { name: "Save" }).click();
+    await expect(page.locator("#playlists-body .row:visible").first()).toBeVisible();
+
+    const more = names(60, 63);
+    hub.files.push(...more.map((name) => `${name}.m4a`));
+    hub.titles = [...hub.titles, ...more];
+    await page.reload();
+    await expect(app.row("Song 10")).toBeVisible();
+    await page.waitForTimeout(4000); // three are not enough
+    expect(calls.length).toBe(2);
+    hub.files.push("Song 63.m4a");
+    hub.titles.push("Song 63");
+    await page.locator("#menu-btn").click();
+    await page.locator("#refresh-btn").click();
+    await expect.poll(() => calls.length, { timeout: 10000 }).toBe(3);
+    expect(calls[2].sort()).toEqual(names(60, 64));
+  });
+
+  test("the trial can be thrown away, and several songs get the same tag", async ({ app }) => {
+    const { page, hub } = app;
+    gemini(hub);
+    await openSettings(page);
+    await page.locator("#tag-btn").click();
+    await page.locator("#tag-review-drop").click();
+    await expect(page.locator("#tag-btn")).toHaveText("Tag untagged songs (50)");
+    await page.goBack();
+    await app.row("Song 10").getByTitle("More").click();
+    await page.getByRole("menuitem", { name: "Select songs" }).click();
+    await app.row("Song 11").locator("button").first().click();
+    await page.locator("#select-tags").click();
+    await page.locator("#tags-body").getByRole("group", { name: "Language" }).getByRole("button", { name: "Tamil" }).click();
+    await page.locator("#tags-save").click();
+    await expect(page.locator("#select-bar")).toBeHidden();
+    const rows = (await hub.env.DB.prepare("SELECT path, tags_json, edited FROM track_tags").all()).results;
+    expect(rows.map((row) => [row.path, JSON.parse(row.tags_json).language, row.edited])).toEqual([["Song 10.m4a", "Tamil", 1], ["Song 11.m4a", "Tamil", 1]]);
+  });
+});

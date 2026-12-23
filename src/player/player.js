@@ -9,6 +9,7 @@ import { autoSave, savedUrl } from "../services/offline.js";
 import { findPlaylist, isLiked, itemsOf, QUEUE, queueNext, removeFromPlaylist } from "../services/playlists.js";
 import { saveSettings, settings } from "../services/settings.js";
 import { stats } from "../services/stats.js";
+import { trusted } from "../services/tags.js";
 import { Engine } from "./engine.js";
 import { PlayQueue } from "./play-queue.js";
 
@@ -81,7 +82,7 @@ function keepGoing() {
   const { track } = state;
   if (!settings.endless || queue.repeat !== "off" || track?.kind !== "music" || queue.peek()) return;
   const exclude = new Set([...queue.recent(), ...queue.list.slice(-200)]);
-  queue.extend(pickSimilar(track, library.tracks, { stats, isLiked, exclude }).map((item) => item.path));
+  queue.extend(pickSimilar(track, library.tracks, { stats, tags: trusted, isLiked, exclude }).map((item) => item.path));
   playerChanged.emit();
 }
 

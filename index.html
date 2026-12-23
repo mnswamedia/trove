@@ -73,6 +73,10 @@
         </div>
         <div id="home" hidden class="home"></div>
         <div id="library-list" class="min-h-0 flex-1 overflow-y-auto overscroll-contain" tabindex="-1"></div>
+        <div id="select-bar" hidden role="toolbar" aria-label="Selected songs" class="select-bar">
+          <div class="flex min-w-[14rem] flex-1 items-center gap-1"><button id="select-close" type="button" class="btn-icon" title="Stop selecting" aria-label="Stop selecting"><i data-icon="x" class="w-5 h-5"></i></button><span id="select-count" role="status" class="min-w-0 flex-1 truncate text-sm font-bold text-heading"></span><button id="select-all" type="button" class="btn-link shrink-0">Select all</button></div>
+          <div id="select-actions" class="select-actions"><button id="select-playlist" type="button" class="btn-stack"><i data-icon="bookmark-plus" class="w-4 h-4"></i><span>Playlist</span></button><button id="select-queue" type="button" class="btn-stack"><i data-icon="list-end" class="w-4 h-4"></i><span>Queue</span></button><button id="select-keep" type="button" class="btn-stack"><i data-icon="cloud-download" class="w-4 h-4"></i><span>Keep</span></button><button id="select-edit" type="button" class="btn-stack"><i data-icon="pencil" class="w-4 h-4"></i><span>Edit</span></button><button id="select-tags" type="button" class="btn-stack"><i data-icon="tags" class="w-4 h-4"></i><span>Tags</span></button><button id="select-trash" type="button" class="btn-stack"><i data-icon="trash-2" class="w-4 h-4"></i><span>Trash</span></button></div>
+        </div>
         <div id="library-empty" hidden class="absolute inset-0 flex flex-col items-center justify-center gap-2 p-8 text-center"></div>
       </section>
     </main>
@@ -264,6 +268,10 @@
           <label class="card flex cursor-pointer items-start gap-2.5 p-3"><input id="set-endless" type="checkbox" class="mt-0.5 h-4 w-4 accent-accent"><span class="flex flex-col"><span class="label">Never stop playing</span><span class="hint">When a list ends, goes on with songs from your library that fit.</span></span></label>
           <div class="card flex items-center justify-between gap-3 p-3"><label for="set-start" class="label">Open Trove with</label><select id="set-start" class="input w-auto"><option value="home">Home</option><option value="songs">Songs</option></select></div>
         </div></section>
+      <section id="tags-section" class="flex flex-col gap-3 border-t border-line pt-5"><h3 class="section-title">Song tags</h3>
+        <p class="hint">Gemini tags your songs with mood, energy, language and style, for mixes on Home, smart playlists and what plays next. It gets the title, artist, album and length.</p>
+        <div class="flex flex-wrap items-center justify-between gap-2"><p id="tag-status" role="status" class="text-xs text-muted"></p><div class="flex flex-wrap gap-2"><button id="tag-looks" type="button" hidden class="btn"></button><button id="tag-btn" type="button" class="btn"></button></div></div>
+        <label id="tag-auto-box" hidden class="card flex cursor-pointer items-start gap-2.5 p-3"><input id="set-tags" type="checkbox" class="mt-0.5 h-4 w-4 accent-accent"><span class="flex flex-col"><span class="label">Tag new songs automatically</span><span class="hint">As soon as 4 or more are untagged. On all your devices.</span></span></label></section>
       <section class="flex flex-col gap-3 border-t border-line pt-5"><h3 class="section-title">Storage on this device</h3>
         <label class="card flex cursor-pointer items-start gap-2.5 p-3"><input id="set-autosave" type="checkbox" class="mt-0.5 h-4 w-4 accent-accent"><span class="flex flex-col"><span class="label">Keep songs you listen to</span><span class="hint">Saves them on any network, mobile data too, so they start at once and work offline. The oldest make room for new ones.</span></span></label>
         <div class="flex items-center gap-3"><label for="set-limit" class="label shrink-0">Space for these</label><input id="set-limit" type="range" min="250" max="5000" step="250" class="slider"><span id="set-limit-label" class="w-16 shrink-0 whitespace-nowrap text-right font-mono text-xs text-muted"></span></div>
@@ -292,6 +300,40 @@
       <p id="edit-error" role="alert" hidden class="notice"></p>
       <div class="flex justify-end gap-2"><button id="edit-reset" type="button" hidden class="btn">Original details</button><button id="edit-save" class="btn btn-primary">Save</button></div>
     </form>
+  </dialog>
+
+  <dialog id="group-edit-sheet" class="sheet !max-w-md" aria-labelledby="group-edit-title">
+    <header class="sheet-head">
+      <span class="sheet-icon"><i data-icon="pencil" class="w-5 h-5"></i></span>
+      <div class="min-w-0 flex-1"><h2 id="group-edit-title" class="sheet-title">Edit together</h2><p id="group-edit-subtitle" class="truncate text-[11px] text-faint"></p></div>
+      <button type="button" data-close class="btn-icon -mr-2" title="Close" aria-label="Close"><i data-icon="x" class="w-5 h-5"></i></button>
+    </header>
+    <form id="group-edit-form" class="sheet-body flex flex-col gap-3">
+      <div class="flex flex-col gap-1.5"><label for="group-edit-artist" class="label">Artist</label><input id="group-edit-artist" class="input" maxlength="300" autocomplete="off"></div>
+      <div class="flex flex-col gap-1.5"><label for="group-edit-album" class="label">Album</label><input id="group-edit-album" class="input" maxlength="300" autocomplete="off"></div>
+      <p id="group-edit-error" role="alert" hidden class="notice"></p>
+      <div class="flex justify-end"><button id="group-edit-save" class="btn btn-primary">Save</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="tag-review-sheet" class="sheet sheet-tall" aria-labelledby="tag-review-title">
+    <header class="sheet-head">
+      <span class="sheet-icon"><i data-icon="tags" class="w-5 h-5"></i></span>
+      <div class="min-w-0 flex-1"><h2 id="tag-review-title" class="sheet-title"></h2><p id="tag-review-subtitle" class="text-[11px] text-faint"></p></div>
+      <button type="button" data-close class="btn-icon -mr-2" title="Close" aria-label="Close"><i data-icon="x" class="w-5 h-5"></i></button>
+    </header>
+    <div id="tag-review-body" class="sheet-body"></div>
+    <div id="tag-review-foot" class="flex flex-wrap justify-end gap-2 border-t border-line p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"><button id="tag-review-drop" type="button" class="btn">Throw away</button><button id="tag-review-go" type="button" class="btn btn-primary"></button></div>
+  </dialog>
+
+  <dialog id="tags-sheet" class="sheet sheet-tall" aria-labelledby="tags-title">
+    <header class="sheet-head">
+      <span class="sheet-icon"><i data-icon="tags" class="w-5 h-5"></i></span>
+      <div class="min-w-0 flex-1"><h2 id="tags-title" class="sheet-title">Tags</h2><p id="tags-subtitle" class="truncate text-[11px] text-faint"></p></div>
+      <button type="button" data-close class="btn-icon -mr-2" title="Close" aria-label="Close"><i data-icon="x" class="w-5 h-5"></i></button>
+    </header>
+    <div id="tags-body" class="sheet-body flex flex-col gap-4"></div>
+    <div class="flex flex-wrap items-center justify-end gap-2 border-t border-line p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"><p id="tags-error" role="alert" hidden class="notice w-full"></p><button id="tags-reset" type="button" class="btn">Undo my changes</button><button id="tags-save" type="button" class="btn btn-primary">Save</button></div>
   </dialog>
 
   <dialog id="trash-sheet" class="sheet sheet-tall" aria-labelledby="trash-title">
@@ -329,6 +371,7 @@
         <div class="flex flex-col gap-1.5"><label for="smart-limit" class="label">At most</label><select id="smart-limit" name="limit" class="input"><option value="25">25 songs</option><option value="50">50 songs</option><option value="100">100 songs</option><option value="500">500 songs</option></select></div>
       </div>
       <div class="flex flex-col gap-1.5"><label for="smart-artist" class="label">Artist contains</label><input id="smart-artist" name="artist" class="input" maxlength="200" autocomplete="off" placeholder="Any artist"></div>
+      <details id="smart-tags" class="card"><summary class="label cursor-pointer p-3">Mood, language and style</summary><div id="smart-tags-body" class="grid grid-cols-2 gap-3 p-3 pt-0"></div></details>
       <p id="smart-count" class="hint" role="status"></p>
       <button class="btn btn-primary">Save</button>
     </form>

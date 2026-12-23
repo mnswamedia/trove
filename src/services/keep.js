@@ -2,6 +2,7 @@ import { toast } from "../lib/toast.js";
 import { library, libraryChanged, trackFor } from "./library.js";
 import { isSaved, markKept, saveOffline } from "./offline.js";
 import { FAVORITES, findPlaylist, itemsOf, playlistsChanged } from "./playlists.js";
+import { tagsChanged } from "./tags.js";
 
 /**
  * Playlists that are kept on this device. Songs added to them later are downloaded too, and songs that
@@ -70,7 +71,7 @@ async function keepUp() {
 
 export function startKeeping() {
   ready = true;
-  for (const source of [playlistsChanged, libraryChanged]) source.on(keepUp);
+  for (const source of [playlistsChanged, libraryChanged, tagsChanged]) source.on(keepUp);
   addEventListener("online", () => { failures = 0; keepUp(); });
   keepUp();
 }

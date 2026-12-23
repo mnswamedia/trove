@@ -338,7 +338,7 @@ test("effects can be switched on while a song plays", async ({ app }) => {
   await expect(page.locator("#effects-label")).toHaveText("Bass");
 });
 
-test("swiping a row queues it or saves it, and a long press opens the menu", async ({ app, context }, info) => {
+test("swiping a row queues it or saves it, and a long press selects it", async ({ app, context }, info) => {
   test.skip(info.project.name !== "phone", "touch only");
   const { page } = app;
   const cdp = await context.newCDPSession(page);
@@ -359,9 +359,16 @@ test("swiping a row queues it or saves it, and a long press opens the menu", asy
   await expect(page.locator("#picker-sheet")).toBeHidden();
   const box = await app.row("Perfect").boundingBox();
   await touch("touchStart", box.x + 150, box.y + 25);
-  await expect(page.locator("#track-title")).toHaveText("Perfect");
+  await expect(page.locator("#select-count")).toHaveText("1 selected");
   await touch("touchEnd");
-  await expect(page.locator("#track-sheet")).toBeVisible();
+  await expect(page.locator("#select-count")).toHaveText("1 selected");
+  await drag("Time", 130);
+  await page.waitForTimeout(400); // Chrome ignores a tap right after a swipe
+  await app.row("Hello").locator("button").first().tap();
+  await expect(page.locator("#select-count")).toHaveText("2 selected");
+  await page.goBack();
+  await expect(page.locator("#select-bar")).toBeHidden();
+  await expect(page.locator("#track-sheet")).toBeHidden();
   await expect(page.locator("#bar")).toBeHidden(); // none of this started a song
 });
 

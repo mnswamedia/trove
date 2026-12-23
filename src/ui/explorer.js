@@ -9,13 +9,15 @@ import { VirtualList } from "../lib/virtual-list.js";
 import { library, libraryChanged, refreshLibrary } from "../services/library.js";
 import { downloadFile } from "../services/files.js";
 import { isDownloaded, offlineChanged } from "../services/offline.js";
-import { groupSongs } from "../services/mixes.js";
+import { groupSongs, moodMixes } from "../services/mixes.js";
 import { playlistsChanged } from "../services/playlists.js";
+import { trusted, tagsChanged } from "../services/tags.js";
 import { hasWorker } from "../services/api.js";
 import { saveSettings, settings } from "../services/settings.js";
 import { isPlayable, openFolder, searchTracks, sortTracks } from "../services/tracks.js";
 import { playerChanged, playFrom, shufflePlay, state } from "../player/player.js";
 import { drawHome } from "./home.js";
+import { createTick, endSelection, isSelecting, markRow, pick, startSelection } from "./selection.js";
 import { createRow, ROW_HEIGHT, updateRow } from "./track-row.js";
 import { addToQueue, openPicker, openTrackMenu } from "./track-menu.js";
 
@@ -28,7 +30,7 @@ const TABS = ["home", "songs", "artists", "albums"];
 const saved = settings.view;
 const view = {
   tab: TABS.includes(settings.startTab) ? settings.startTab : "home",
-  group: null, // an opened artist or album: {type, key, name}
+  group: null, // an opened artist, album or mix: {type, key, name}
   flat: saved.viewMode === "flat",
   filter: FILTERS[saved.filterType] ? saved.filterType : "all",
   sort: SORTS[`${saved.sortBy}-${saved.sortOrder}`] ? `${saved.sortBy}-${saved.sortOrder}` : "name-asc",
@@ -42,12 +44,22 @@ let folderLayers = [];
 const scroller = $("library-list");
 const list = new VirtualList(scroller, {
   rowHeight: ROW_HEIGHT,
-  create: () => createRow({ onOpen: open, trailing: [["ellipsis-vertical", "More", (track) => openTrackMenu(track, { onPlay: open })]] }),
-  update: updateRow
+  create() {
+    const row = createRow({ onOpen: open, trailing: [["ellipsis-vertical", "More", openMenu]] });
+    row.querySelector(".row-cover").append(createTick());
+    return row;
+  },
+  update(row, item) {
+    updateRow(row, item);
+    markRow(row, item);
+  }
 });
 
-function open(item) {
+const openMenu = (track) => openTrackMenu(track, { onPlay: open, extra: [["list-checks", "Select songs", () => pick(track)]] });
+
+function open(item, event) {
   if (item.run) return item.run();
+  if (isSelecting() || event?.ctrlKey || event?.metaKey) return pick(item, event?.shiftKey);
   if (item.isFolder) return enterFolder(item.path);
   if (isPlayable(item)) return playFrom(shown.filter(isPlayable), item);
   return openFile(item);
@@ -86,6 +98,7 @@ function showFolder(folder) {
 
 /** Leaves opened folders, artists and albums without redrawing them one by one. */
 function leaveLayers() {
+  endSelection();
   const [first] = folderLayers;
   folderLayers = [];
   if (first) dropLayer(first);
@@ -110,10 +123,10 @@ function enterGroup({ type, key, name }) {
   draw({ top: true });
 }
 
-/** Shows an artist or album from anywhere in the app. */
+/** Shows an artist, album or mix from anywhere in the app. Mixes belong to Home. */
 export function openGroup(type, name) {
   closeAllSheets();
-  showTab(`${type}s`);
+  showTab(type === "mix" ? "home" : `${type}s`);
   enterGroup({ type, key: name.toLowerCase(), name });
 }
 export const showSongs = () => showTab("songs");
@@ -130,7 +143,7 @@ const saveView = () => {
 };
 
 /** Searching from Home shows songs. Clearing the search leads back. */
-const currentTab = () => (view.tab === "home" && view.query ? "songs" : view.tab);
+const currentTab = () => (view.tab === "home" && view.query && !view.group ? "songs" : view.tab);
 
 const searchRow = () => ({
   isFolder: true, symbol: "search", title: `Search YouTube for "${view.query}"`, meta: "Find and download new songs", path: "?", run: () => openSearch(view.query)
@@ -147,8 +160,9 @@ function drawGroups(type, top) {
 }
 
 function drawGroup(top) {
-  const group = groupSongs(library.tracks, view.group.type).find((item) => item.key === view.group.key);
-  shown = sortTracks(group?.tracks || [], "name");
+  const { type, key, name } = view.group;
+  if (type === "mix") shown = moodMixes(library.tracks, { tags: trusted, least: 1, most: Infinity }).find((mix) => mix.name === name)?.tracks || [];
+  else shown = sortTracks(groupSongs(library.tracks, type).find((item) => item.key === key)?.tracks || [], "name");
   if (view.query) shown = searchTracks(shown, view.query);
   setText($("group-name"), view.group.name);
   setText($("group-count"), plural(shown.length, "song"));
@@ -158,15 +172,16 @@ function drawGroup(top) {
 
 export function draw({ top = false } = {}) {
   const tab = currentTab();
-  $("home").hidden = tab !== "home";
-  scroller.hidden = tab === "home";
+  const atHome = tab === "home" && !view.group;
+  $("home").hidden = !atHome;
+  scroller.hidden = atHome;
   $("group-bar").hidden = !view.group;
   $("list-tools").hidden = tab !== "songs";
   for (const item of $("nav-tabs").children) item.setAttribute("aria-selected", item.dataset.tab === tab);
   if (tab === "songs") return drawSongs(top);
   $("breadcrumbs").hidden = true;
   $("search-clear").hidden = !view.query;
-  if (tab === "home") {
+  if (atHome) {
     drawEmpty(!library.tracks.length);
     return drawHome();
   }
@@ -314,10 +329,20 @@ export function startExplorer(actions) {
   });
   $("library-notice").lastElementChild.addEventListener("click", refreshLibrary);
 
-  rowGestures(scroller, { onRight: addToQueue, onLeft: (track) => openPicker([track]), onLongPress: (track) => openTrackMenu(track, { onPlay: open }) });
+  rowGestures(scroller, {
+    onRight: addToQueue, onLeft: (track) => openPicker([track]), canSwipe: () => !isSelecting(), onLongPress: (track) => pick(track), onMenu: (track) => (isSelecting() ? pick(track) : openMenu(track))
+  });
+  startSelection({
+    files: () => shown,
+    everything: () => [...new Set(list.items.filter((item) => !item.run).flatMap((item) => (item.isFolder
+      ? library.tracks.filter((track) => track.path.startsWith(`${item.path}/`)) : [item])).map((track) => track.path))],
+    redraw: () => list.refresh(),
+    reveal: (item) => list.reveal(list.items.indexOf(item))
+  });
   for (const node of [scroller, $("home")]) pullToRefresh(node, $("pull"), refreshLibrary);
 
   libraryChanged.on(() => { draw(); drawStatus(); });
+  tagsChanged.on(() => { if (view.group?.type === "mix") draw(); });
   offlineChanged.on(() => (view.savedOnly ? draw() : list.refresh()));
   playlistsChanged.on(() => list.refresh());
   let last = "";

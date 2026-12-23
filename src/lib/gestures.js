@@ -5,8 +5,11 @@ const SWIPE = 75;
 const LONG_PRESS = 450;
 const canHandle = (event) => event.isPrimary && event.pointerType !== "mouse";
 
-/** Rows: swipe right, swipe left and long press. Vertical scrolling stays with the browser. */
-export function rowGestures(container, { onRight, onLeft, onLongPress }) {
+/**
+ * Rows: swipe right, swipe left and long press. Vertical scrolling stays with the browser. `onMenu` is for
+ * a right click, and is the same as a long press unless it is given.
+ */
+export function rowGestures(container, { onRight, onLeft, onLongPress, onMenu = onLongPress, canSwipe = () => true }) {
   let row = null;
   let startX = 0;
   let startY = 0;
@@ -39,7 +42,7 @@ export function rowGestures(container, { onRight, onLeft, onLongPress }) {
     if (!row || !event.isPrimary) return;
     const dx = event.clientX - startX;
     if (Math.abs(dx) > 8 || Math.abs(event.clientY - startY) > 8) clearTimeout(timer);
-    if (!offset && Math.abs(dx) < 12) return;
+    if (!offset && (Math.abs(dx) < 12 || !canSwipe())) return;
     if (!offset) row.setPointerCapture(event.pointerId);
     const wasPast = Math.abs(offset) >= SWIPE;
     offset = dx;
@@ -70,7 +73,7 @@ export function rowGestures(container, { onRight, onLeft, onLongPress }) {
     const item = event.target.closest(".row")?.item;
     if (!item || item.isFolder) return;
     event.preventDefault();
-    if (!blockClick) onLongPress(item);
+    if (!blockClick && !row) onMenu(item); // a finger that is still down is a long press
   });
 }
 

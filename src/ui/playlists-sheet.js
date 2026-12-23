@@ -15,6 +15,7 @@ import { playerChanged, playFrom, state, upcoming } from "../player/player.js";
 import { confirmAction } from "./confirm.js";
 import { openSmart } from "./smart-sheet.js";
 import { createRow, ROW_HEIGHT, updateRow } from "./track-row.js";
+import { tagsChanged } from "../services/tags.js";
 import { openPicker, openTrackMenu, playNext } from "./track-menu.js";
 
 let tab = "queue";
@@ -177,7 +178,7 @@ export function startPlaylists(actions) {
     draw();
   });
   rowGestures(scroller, { onRight: playNext, onLeft: (track) => openPicker([track]), onLongPress: (track) => openTrackMenu(track, { onPlay: play }) });
-  for (const source of [playlistsChanged, libraryChanged]) source.on(draw);
+  for (const source of [playlistsChanged, libraryChanged, tagsChanged]) source.on(draw);
   offlineChanged.on(() => { if (sheet.isOpen) list.refresh(); });
   let last = null;
   playerChanged.on(() => {

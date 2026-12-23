@@ -7,12 +7,11 @@
  * PUT  /lyrics/cache  {path, engine, data?, syncOffsetSec?}
  */
 import { HttpError, getAuthorizedEdgeCache, jsonResponse, putAuthorizedEdgeCache, readJson, str } from "../common.js";
+import { answerText, callGemini } from "../gemini.js";
 
 const YTM_BASE = "https://music.youtube.com/youtubei/v1";
 const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 const LRCLIB_BASE = "https://lrclib.net/api";
-const GEMINI_MODEL = "gemini-3.5-flash-lite";
-const GEMINI_API_URL = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
 const DAY = 24 * 60 * 60;
 const MAX_PAGE_BYTES = 512 * 1024;
 
@@ -466,42 +465,6 @@ function normalizeAiLines(rawLines) {
   };
 }
 
-async function callGeminiStep(geminiKey, contents, retries = 2) {
-  const payload = {
-    systemInstruction: { parts: [{ text: GEMINI_LOOP_SYSTEM_PROMPT }] },
-    contents,
-    generationConfig: {
-      temperature: 0,
-      maxOutputTokens: 8192,
-      responseMimeType: "application/json",
-      thinkingConfig: { thinkingLevel: "minimal" }
-    }
-  };
-
-  for (let attempt = 0; attempt <= retries; attempt++) {
-    const res = await fetch(GEMINI_API_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-goog-api-key": geminiKey
-      },
-      body: JSON.stringify(payload)
-    });
-
-    if (res.ok) {
-      return await res.json();
-    }
-
-    const errText = await res.text().catch(() => "");
-    if ((res.status === 429 || res.status === 500 || res.status === 503) && attempt < retries) {
-      await new Promise(r => setTimeout(r, 1500 * (attempt + 1)));
-      continue;
-    }
-    throw new Error(`Gemini API HTTP ${res.status}: ${errText.slice(0, 240)}`);
-  }
-  throw new Error("Gemini API exhausted retries");
-}
-
 async function runGeminiLyricsLoop({ title, artist, duration, geminiKey }) {
   const maxIters = 4;
   const promptParts = [`Find complete accurate lyrics + timestamps (if any) and produce Original, Romanized, and English Meaning for: "${title || ""}"`];
@@ -512,12 +475,10 @@ async function runGeminiLyricsLoop({ title, artist, duration, geminiKey }) {
   let totalTokens = 0;
 
   for (let step = 1; step <= maxIters + 1; step++) {
-    const body = await callGeminiStep(geminiKey, contents);
+    const body = await callGemini(geminiKey, { system: GEMINI_LOOP_SYSTEM_PROMPT, contents });
     totalTokens += body?.usageMetadata?.totalTokenCount || 0;
 
-    const cand = body?.candidates?.[0] || {};
-    const parts = cand?.content?.parts || [];
-    const rawText = parts.filter(p => !p.thought).map(p => p.text || "").join("").trim();
+    const rawText = answerText(body);
     if (!rawText) {
       throw new Error("Gemini returned an empty response.");
     }

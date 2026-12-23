@@ -9,6 +9,7 @@ import { loadPlaylists } from "./services/playlists.js";
 import { settingsChanged, shareAccount } from "./services/settings.js";
 import { checkForUpdate, startServiceWorker } from "./services/updates.js";
 import { loadStats, refreshStats } from "./services/stats.js";
+import { loadTags, startTagging } from "./services/tags.js";
 import { lookForOffer, startHandoff } from "./player/handoff.js";
 import { startMediaSession } from "./player/media-session.js";
 import { refreshCurrentTrack, restorePlayer } from "./player/player.js";
@@ -24,6 +25,7 @@ import { openPlaylists, startPlaylists } from "./ui/playlists-sheet.js";
 import { openRelated, openSearch, startRelated } from "./ui/related.js";
 import { checkLegacySecrets, openSettings, startSettings } from "./ui/settings-sheet.js";
 import { startSmart } from "./ui/smart-sheet.js";
+import { startTags } from "./ui/tags-sheet.js";
 import { startTrackEditor } from "./ui/track-editor.js";
 import { startTrackMenu } from "./ui/track-menu.js";
 
@@ -59,11 +61,12 @@ async function start() {
   startTheme();
   startHeader();
   const openArtist = (name) => openGroup("artist", name);
-  startHome({ openArtist, showSongs, openPlaylist: (id) => openPlaylists({ tab: "playlists", id }) });
+  startHome({ openArtist, openMix: (name) => openGroup("mix", name), showSongs, openPlaylist: (id) => openPlaylists({ tab: "playlists", id }) });
   startExplorer({ openSettings, openImport, openSearch });
   startTrackMenu({ openArtist, openAlbum: (name) => openGroup("album", name) });
   startTrackEditor();
   startSmart();
+  startTags();
   startDuplicates();
   startPlaylists({ openImport });
   startImporter({ openActivity, openSettings });
@@ -78,12 +81,13 @@ async function start() {
 
   await shareAccount().catch(() => {}); // before the service worker needs it
   startServiceWorker();
-  await Promise.all([loadSavedLibrary(), loadPlaylists().catch(console.error), loadOfflineIndex(), loadStats()]);
+  await Promise.all([loadSavedLibrary(), loadPlaylists().catch(console.error), loadOfflineIndex(), loadStats(), loadTags()]);
   restorePlayer();
   if (hasWorker()) refreshLibrary();
   takeSharedText();
   checkIngest();
   sendListens().then(refreshStats);
+  startTagging();
   startHandoff();
   startKeeping();
   settingsChanged.on((names) => { if (names.has("workerKey") || names.has("workerUrl")) { refreshStats(); lookForOffer(); } });

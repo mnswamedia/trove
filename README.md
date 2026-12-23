@@ -14,6 +14,8 @@ A personal music and video library that runs in the browser. Songs are stored in
 - **Playing a song:** the app asks the Worker for a link. The Worker gets one from Hugging Face that works for about an hour, and the song then goes straight from Hugging Face to the device. No audio passes through Cloudflare.
 - **Downloading:** the app asks the Worker, the Worker starts the `ingest.yml` workflow, and the workflow uploads the files and reports progress back to the Worker. Each run gets its own token, which stops working when the run ends. The runner uses it to collect the Hugging Face token, which works only once per run.
 - **Corrections and the trash:** edited titles, own covers and deleted songs are kept in the Worker's database and applied over the file list, so all of it can be undone. Files are deleted from Hugging Face only with "Delete for good" in the trash. The next download run then forgets those songs, so they can be downloaded again.
+- **Song tags:** Gemini tags songs with mood, energy, language, style and more, 40 songs in one request (`workers/routes/tags.js`, values in `workers/tags.js`). The first run is a trial to check. After that the app tags new songs as soon as 4 or more wait. Tags corrected by hand are never overwritten. At most 40 requests a day.
+- **Several songs at once:** a long press, Ctrl+click or "Select songs" in a song's menu starts selecting (`src/ui/selection.js`).
 - **Duplicates:** "Find duplicates" in the menu compares cleaned titles, artists and lengths on the device. The copy you keep takes the place of the other one in playlists and likes, and the other one goes to the trash.
 - **Home, smart playlists and "Never stop playing":** all of it is worked out on the device from the library and the play counts (`src/services/mixes.js`).
 - **Continue on another device:** while playing, a device tells the Worker the song and position once a minute and at every pause.
@@ -41,7 +43,7 @@ All keys are secrets of the Cloudflare Worker. Nothing else stores them.
 | `API_KEY` | Your password for the app. Use a long random string: `openssl rand -hex 32` |
 | `HF_TOKEN` | Hugging Face token with read and write access to the bucket, and to nothing else |
 | `GH_TOKEN` | Starts downloads. A fine-grained GitHub token for this repository with "Actions: read and write" |
-| `GEMINI_API_KEY` | Optional, for AI lyrics |
+| `GEMINI_API_KEY` | Optional, for AI lyrics and song tags |
 | `YOUTUBE_API_KEY` | Optional, for YouTube search. A Google Cloud API key restricted to YouTube Data API v3, which must be enabled. About 100 searches a day are free |
 
 On each device you enter only the `API_KEY`. Anyone who has it can use your library, so treat it like a password. To lock out a lost device, set a new `API_KEY`.

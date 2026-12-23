@@ -2,16 +2,17 @@ import { $, el, icon } from "../lib/dom.js";
 import { formatTime, plural, timeAgo } from "../lib/format.js";
 import { showCover } from "../services/covers.js";
 import { library, libraryChanged, trackFor } from "../services/library.js";
-import { groupSongs, songsForRules } from "../services/mixes.js";
+import { groupSongs, moodMixes, songsForRules } from "../services/mixes.js";
 import { FAVORITES, itemsOf, playlistsChanged, smartPlaylists, userPlaylists } from "../services/playlists.js";
 import { stats, statsChanged } from "../services/stats.js";
+import { tagsChanged, trusted } from "../services/tags.js";
 import { acceptOffer, offer, offerChanged } from "../player/handoff.js";
 import { playFrom, shufflePlay } from "../player/player.js";
 import { openTrackMenu } from "./track-menu.js";
 
 const home = $("home");
 const SHELF = 15;
-let actions = {}; // openArtist, openPlaylist, showSongs
+let actions = {}; // openArtist, openMix, openPlaylist, showSongs
 let shown = ""; // what is drawn, so nothing flickers when it did not change
 
 function cover(track, symbol = "music", round = false) {
@@ -25,8 +26,24 @@ const card = ({ title, text, onclick, menu, picture }) => el("button", {
   type: "button", class: "home-card", onclick, oncontextmenu: menu && ((event) => { event.preventDefault(); menu(); })
 }, picture, el("span", { class: "mt-1.5 block w-full truncate text-xs font-semibold text-heading" }, title), el("span", { class: "block w-full truncate text-[11px] text-faint" }, text));
 
-const shelf = (title, cards) => cards.length > 0 && el("section", { "aria-label": title },
-  el("h2", { class: "section-title px-3 sm:px-4" }, title), el("div", { class: "shelf no-scrollbar" }, cards));
+/** A row of cards. With a mouse it has arrows. The keyboard needs none, because it moves from card to card. */
+function shelf(title, cards) {
+  if (!cards.length) return null;
+  const row = el("div", { class: "shelf no-scrollbar" }, cards);
+  const arrow = (name, label, side, direction) => el("button", {
+    type: "button", class: `shelf-arrow ${side}`, tabIndex: -1, hidden: true, title: label, "aria-label": `${label}: ${title}`,
+    onclick: () => row.scrollBy({ left: direction * row.clientWidth * 0.8, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" })
+  }, icon(name, "w-5 h-5"));
+  const back = arrow("chevron-left", "Scroll back", "left-2", -1);
+  const on = arrow("chevron-right", "Scroll on", "right-2", 1);
+  const update = () => {
+    back.hidden = row.scrollLeft < 2;
+    on.hidden = row.scrollLeft + row.clientWidth > row.scrollWidth - 2;
+  };
+  row.addEventListener("scroll", update, { passive: true });
+  new ResizeObserver(update).observe(row);
+  return el("section", { "aria-label": title }, el("h2", { class: "section-title px-3 sm:px-4" }, title), el("div", { class: "shelf-box relative" }, row, back, on));
+}
 
 const songShelf = (title, tracks) => shelf(title, tracks.map((track) => {
   const play = () => playFrom(tracks, track);
@@ -48,16 +65,17 @@ function contents() {
     often: pick({ played: "often", order: "plays" }),
     forgotten: pick({ played: "notRecent", days: 30, order: "oldest", limit: 1e6 }).filter((track) => plays(track) > 1).slice(0, SHELF),
     artists,
+    mixes: moodMixes(tracks, { tags: trusted }),
     playlists: [...userPlaylists(), ...smartPlaylists()].map(({ id, name }) => ({ id, name, items: itemsOf(id) }))
   };
 }
 
 export function drawHome() {
   if (home.hidden) return;
-  const { recent, added, often, forgotten, artists, playlists } = contents();
+  const { recent, added, often, forgotten, artists, mixes, playlists } = contents();
   const next = JSON.stringify([offer, library.tracks.length, itemsOf(FAVORITES).length,
     [recent, added, often, forgotten].map((list) => list.map((track) => [track.path, track.title, track.artist, track.cover])),
-    artists.map((group) => [group.key, group.cover]), playlists.map(({ id, name, items }) => [id, name, items.length, items[0]?.path])]);
+    artists.map((group) => [group.key, group.cover]), mixes.map(({ name, tracks }) => [name, tracks.length, tracks[0].path]), playlists.map(({ id, name, items }) => [id, name, items.length, items[0]?.path])]);
   if (next === shown) return;
   shown = next;
   const { scrollTop } = home;
@@ -75,6 +93,9 @@ export function drawHome() {
       liked.length > 0 && el("button", { type: "button", class: "btn", onclick: () => shufflePlay(liked) }, icon("heart"), "Liked songs"),
       el("button", { type: "button", class: "btn", onclick: actions.showSongs }, icon("music"), "All songs")),
     songShelf("Continue listening", recent),
+    shelf("Your mixes", mixes.map(({ name, tracks }) => card({
+      title: name, text: plural(tracks.length, "song"), picture: cover(tracks.find((track) => track.cover), "sparkles"), onclick: () => actions.openMix(name)
+    }))),
     songShelf("Recently added", added),
     songShelf("Most played", often),
     songShelf("Not played in a while", forgotten),
@@ -90,5 +111,5 @@ export function drawHome() {
 
 export function startHome(options) {
   actions = options;
-  for (const source of [libraryChanged, statsChanged, playlistsChanged, offerChanged]) source.on(drawHome);
+  for (const source of [libraryChanged, statsChanged, tagsChanged, playlistsChanged, offerChanged]) source.on(drawHome);
 }

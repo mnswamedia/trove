@@ -3,7 +3,7 @@ import { formatBytes, plural, timeAgo } from "../lib/format.js";
 import { createSheet } from "../lib/sheet.js";
 import { toast } from "../lib/toast.js";
 import { coverUrl } from "../services/covers.js";
-import { deleteForever, editTrack, library, libraryChanged, moveToTrash, restoreFromTrash, setOwnCover } from "../services/library.js";
+import { deleteForever, editTracks, library, libraryChanged, moveToTrash, restoreFromTrash, setOwnCover } from "../services/library.js";
 import { removeOffline } from "../services/offline.js";
 import { confirmAction } from "./confirm.js";
 
@@ -47,18 +47,20 @@ async function shrink(file) {
   return canvas.toDataURL("image/jpeg", 0.85).split(",")[1];
 }
 
+/** Only what differs from the file is stored, so a later correction there still shows. */
+function editOf(item, values) {
+  const original = item.original || item;
+  return { path: item.path, ...Object.fromEntries(FIELDS.map((field) => [field, values[field] === original[field] ? "" : values[field]])) };
+}
+
 async function save(event) {
   event.preventDefault();
   const values = Object.fromEntries(FIELDS.map((field) => [field, $(`edit-${field}`).value.trim()]));
-  const original = track.original || track;
   const button = $("edit-save");
   button.disabled = true;
   $("edit-error").hidden = true;
   try {
-    // Only what differs from the file is stored, so a later correction there still shows.
-    if (FIELDS.some((field) => values[field] !== track[field])) {
-      await editTrack(track, Object.fromEntries(FIELDS.map((field) => [field, values[field] === original[field] ? "" : values[field]])));
-    }
+    if (FIELDS.some((field) => values[field] !== track[field])) await editTracks([editOf(track, values)]);
     if (picture !== undefined) await setOwnCover(track, picture);
     editor.close();
     toast("Saved.");
@@ -70,14 +72,58 @@ async function save(event) {
   }
 }
 
+/* -------------------------------------------------- Details of several songs */
+
+const SHARED = ["artist", "album"];
+const groupEditor = createSheet($("group-edit-sheet"));
+let group = { items: [], before: {} };
+
+/** A field that differs between the songs starts empty, and stays as it is unless something is typed. */
+export function openGroupEditor(items, { onDone } = {}) {
+  const before = Object.fromEntries(SHARED.map((field) => [field, items.every((item) => item[field] === items[0][field]) ? items[0][field] : ""]));
+  group = { items, before, onDone };
+  setText($("group-edit-subtitle"), plural(items.length, "song"));
+  for (const field of SHARED) {
+    $(`group-edit-${field}`).value = before[field];
+    $(`group-edit-${field}`).placeholder = items.some((item) => item[field] !== before[field]) ? "Different ones. Leave empty to keep them" : "";
+  }
+  $("group-edit-error").hidden = true;
+  groupEditor.open();
+}
+
+async function saveGroup(event) {
+  event.preventDefault();
+  const { items, before, onDone } = group;
+  const changed = SHARED.map((field) => [field, $(`group-edit-${field}`).value.trim()]).filter(([field, value]) => value !== before[field]);
+  if (!changed.length) return groupEditor.close();
+  const button = $("group-edit-save");
+  button.disabled = true;
+  try {
+    await editTracks(items.map((item) => editOf(item, { ...item, ...Object.fromEntries(changed) })));
+    groupEditor.close();
+    onDone?.();
+    toast(`${plural(items.length, "song")} changed.`, {
+      action: "Undo", onAction: () => editTracks(items.map((item) => editOf(item, item))).catch((err) => toast(err.message, { duration: 5000 }))
+    });
+  } catch (err) {
+    setText($("group-edit-error"), err.message);
+    $("group-edit-error").hidden = false;
+  } finally {
+    button.disabled = false;
+  }
+  return undefined;
+}
+
 /* ------------------------------------------------------------------ Trash */
 
-export async function trash(item) {
+export async function trash(...items) {
   try {
-    await moveToTrash([item]);
-    toast(`"${item.title}" is in the trash.`, { action: "Undo", onAction: () => restore([item]) });
+    await moveToTrash(items);
+    toast(items.length === 1 ? `"${items[0].title}" is in the trash.` : `${plural(items.length, "song")} moved to the trash.`, { action: "Undo", onAction: () => restore(items) });
+    return true;
   } catch (err) {
     toast(err.message, { duration: 5000 });
+    return false;
   }
 }
 
@@ -119,6 +165,7 @@ function drawTrash() {
 
 export function startTrackEditor() {
   $("edit-form").addEventListener("submit", save);
+  $("group-edit-form").addEventListener("submit", saveGroup);
   $("edit-cover-btn").addEventListener("click", () => $("edit-file").click());
   $("edit-file").addEventListener("change", async ({ target }) => {
     const [file] = target.files;

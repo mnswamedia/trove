@@ -2,7 +2,8 @@
  * Changes to songs, kept apart from the files on Hugging Face so that all of them can be undone.
  *
  * GET  /library/edits                                  Corrected details, own covers and the trash.
- * PUT  /library/edit     {path, title, artist, album}  An empty value brings back the original.
+ * PUT  /library/edit     {songs: [{path, title, artist, album}]}  An empty value brings back the original. One song
+ *                                                      can also be sent without the list.
  * PUT  /library/cover    {path, image}                 A small JPEG as base64, or "" for the original.
  * GET  /library/cover?path=                            That picture.
  * POST /library/trash    {paths}
@@ -32,6 +33,16 @@ async function edits(db) {
     WHERE trashed_at IS NOT NULL OR cover_at IS NOT NULL OR title <> '' OR artist <> '' OR album <> ''
   `).all();
   return jsonResponse({ success: true, edits: results });
+}
+
+async function saveEdits(db, songs) {
+  const paths = cleanPaths(Array.isArray(songs) ? songs.map((song) => song?.path) : null);
+  const rows = songs.map((song, i) => ({ path: paths[i], title: str(song.title), artist: str(song.artist), album: str(song.album) }));
+  await db.prepare(`
+    INSERT INTO track_edits (path, title, artist, album, updated_at)
+    SELECT value ->> 'path', value ->> 'title', value ->> 'artist', value ->> 'album', ?2 FROM json_each(?1) WHERE true
+    ON CONFLICT(path) DO UPDATE SET title = excluded.title, artist = excluded.artist, album = excluded.album, updated_at = ?2
+  `).bind(JSON.stringify(rows), Date.now()).run();
 }
 
 async function saveCover(db, body) {
@@ -79,7 +90,7 @@ async function purge(env, songs) {
       UPDATE track_edits SET title = '', artist = '', album = '', cover_at = NULL, trashed_at = NULL, purged_at = ?2, updated_at = ?2
       WHERE path IN (SELECT value FROM json_each(?1))
     `).bind(list, Date.now()),
-    ...["track_covers", "track_metrics"].map((table) => db.prepare(`DELETE FROM ${table} WHERE path IN (SELECT value FROM json_each(?))`).bind(list))
+    ...["track_covers", "track_metrics", "track_tags"].map((table) => db.prepare(`DELETE FROM ${table} WHERE path IN (SELECT value FROM json_each(?))`).bind(list))
   ]);
   if (gone.length < new Set(paths).size) throw new HttpError(502, "Hugging Face could not delete some of the songs. Try again.");
   return edits(db);
@@ -99,10 +110,7 @@ export async function handleLibrary(request, env, url) {
   if (action === "PUT cover") return saveCover(db, await readJson(request));
   if (action === "PUT edit") {
     const body = await readJson(request);
-    await db.prepare(`
-      INSERT INTO track_edits (path, title, artist, album, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)
-      ON CONFLICT(path) DO UPDATE SET title = ?2, artist = ?3, album = ?4, updated_at = ?5
-    `).bind(cleanPath(body.path), str(body.title), str(body.artist), str(body.album), Date.now()).run();
+    await saveEdits(db, body.songs ?? [body]);
     return edits(db);
   }
   if (action === "POST trash" || action === "POST restore") {

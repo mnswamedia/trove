@@ -91,7 +91,7 @@ test("the migration keeps existing playlists, likes and queue", async () => {
   assert.deepEqual(paths(result, "broken"), []);
   env.DB = createD1(sqlite); // another Worker instance: nothing is applied twice
   assert.deepEqual(paths(await call("GET", "/playlists"), "p"), ["b.m4a", "a.m4a"]);
-  assert.deepEqual(sqlite.prepare("SELECT name FROM d1_migrations").all().map((row) => row.name), ["0001_init.sql", "0002_sync.sql", "0003_library.sql", "0004_youtube_searches.sql"]);
+  assert.deepEqual(sqlite.prepare("SELECT name FROM d1_migrations").all().map((row) => row.name), ["0001_init.sql", "0002_sync.sql", "0003_library.sql", "0004_youtube_searches.sql", "0005_tags.sql"]);
 });
 
 const VIDEO = "https://youtu.be/dQw4w9WgXcQ";
@@ -359,7 +359,11 @@ test("corrections, covers and the trash can all be undone", async () => {
   assert.deepEqual((await edits()).map((edit) => edit.trashed_at > 0), [true, true]);
   await call("POST", "/library/restore", { paths: ["B.m4a", "A.m4a"] });
   await call("PUT", "/library/cover", { path: "A.m4a", image: "" });
-  await call("PUT", "/library/edit", { path: "A.m4a" });
+  await call("PUT", "/library/edit", { songs: [{ path: "A.m4a" }, { path: "B.m4a", artist: "It's \"us\"", album: "One" }] });
+  assert.deepEqual((await edits()).map((edit) => [edit.path, edit.title, edit.artist, edit.album]), [["B.m4a", "", "It's \"us\"", "One"]]);
+  assert.equal((await call("PUT", "/library/edit", { songs: [] })).status, 400);
+  assert.equal((await call("PUT", "/library/edit", { songs: [{ artist: "x" }] })).status, 400);
+  await call("PUT", "/library/edit", { songs: [{ path: "B.m4a" }] });
   assert.deepEqual(await edits(), []);
 });
 
@@ -460,4 +464,80 @@ test("says why YouTube cannot be searched, and does not keep the failure", async
   assert.match((await search()).error, /is enabled/);
   globalThis.fetch = googleSearch([["video000001"]]);
   assert.equal((await search()).videos.length, 1);
+});
+
+const good = { mood: ["romantic", "playful"], energy: 3, good_for: ["road trip"], language: "Hindi", decade: "2000s", style: ["film"], vocals: "duet", version: "original", confidence: "high" };
+const tagSong = (n, extra) => ({ path: `${n}.m4a`, title: `Song ${n}`, artist: "YRF", seconds: 200, ...extra });
+
+/** Stands in for Gemini. `answer(songs, call)` returns the results for the songs that were sent. */
+function gemini(answer) {
+  const calls = [];
+  env.GEMINI_API_KEY = "g";
+  globalThis.fetch = async (url, init) => {
+    const { contents, systemInstruction, generationConfig } = JSON.parse(init.body);
+    const songs = contents[0].parts[0].text.split("\n").slice(1).map((line) => JSON.parse(line));
+    calls.push({ songs, systemInstruction, generationConfig });
+    const result = answer(songs, calls.length);
+    return result instanceof Response ? result : Response.json({ candidates: [{ content: { parts: [{ text: typeof result === "string" ? result : JSON.stringify(result) }] } }] });
+  };
+  return calls;
+}
+const tagsOf = (result) => Object.fromEntries(result.songs.map((row) => [row.path, row.tags]));
+
+test("songs are tagged together, checked, and asked about once more if something is missing", async () => {
+  const calls = gemini((songs, call) => (call === 1
+    ? [{ id: 0, ...good }, { id: 1, ...good, mood: ["groovy"], energy: 9 }, { id: 3, ...good, mood: ["calm", "calm", "nonsense"], language: "Klingon" }, { id: 99, ...good }]
+    : songs.filter((song) => song.id === 1).map(({ id }) => ({ id, ...good, energy: 5 }))));
+  const songs = [0, 1, 2, 3].map((n) => tagSong(n));
+  const result = await call("POST", "/tags/run", { songs });
+  assert.deepEqual(calls.map((item) => item.songs.map((song) => song.id)), [[0, 1, 2, 3], [1, 2]]);
+  assert.ok(!JSON.stringify(calls[0].songs).includes(".m4a")); // only what is needed leaves
+  const tags = tagsOf(result);
+  assert.deepEqual(tags["0.m4a"], good);
+  assert.equal(tags["1.m4a"].energy, 5);
+  assert.deepEqual([tags["2.m4a"].confidence, tags["2.m4a"].mood], ["low", []]);
+  assert.deepEqual([tags["3.m4a"].mood, tags["3.m4a"].language], [["calm"], "other"]);
+  assert.equal(result.state.callsLeft, 38);
+  await call("POST", "/tags/run", { songs }); // all known, so nothing is asked
+  assert.equal(calls.length, 2);
+  await call("POST", "/tags/run", { songs: [tagSong(0, { title: "Renamed" }), songs[1]] });
+  assert.deepEqual(calls.slice(2).map((item) => item.songs.map((song) => song.title)), [["Renamed"], ["Renamed"]]);
+  assert.equal((await call("POST", "/tags/run", { songs: Array.from({ length: 41 }, (_, n) => tagSong(n)) })).status, 400);
+});
+
+test("corrected tags stay, and can be taken back", async () => {
+  const calls = gemini((songs) => songs.map(({ id }) => ({ id, ...good })));
+  await call("PUT", "/tags", { songs: [{ ...tagSong(1), tags: { ...good, mood: ["sad", "bad"], confidence: "low" } }] });
+  let [row] = (await call("GET", "/tags")).songs;
+  assert.deepEqual([row.tags.mood, row.tags.confidence, row.edited], [["sad"], "high", true]);
+  await call("POST", "/tags/run", { songs: [tagSong(1, { title: "Renamed" })] });
+  assert.equal(calls.length, 0);
+  await call("PUT", "/tags", { songs: [tagSong(1)] });
+  assert.deepEqual((await call("GET", "/tags")).songs, []);
+  await call("POST", "/tags/run", { songs: [tagSong(1)] });
+  [row] = (await call("GET", "/tags")).songs;
+  assert.deepEqual([row.tags.mood, row.edited], [good.mood, false]);
+});
+
+test("automatic tagging needs an approved trial, pauses after a failure and has a daily limit", async () => {
+  let works = false;
+  const calls = gemini((songs) => (works ? songs.map(({ id }) => ({ id, ...good })) : new Response("{}", { status: 400 })));
+  const run = (n, automatic = true) => call("POST", "/tags/run", { songs: [tagSong(n)], automatic });
+  assert.equal((await run(1)).status, 409);
+  const { state } = await call("PUT", "/tags/settings", { approved: true });
+  assert.deepEqual([state.approved, state.automatic], [true, true]);
+  assert.equal((await run(1)).status, 502);
+  assert.equal((await run(1)).status, 409); // paused for an hour
+  assert.equal(calls.length, 1);
+  works = true;
+  assert.equal((await run(1, false)).status, 200); // the button works right away
+  assert.equal((await run(2)).status, 200);
+  await call("PUT", "/tags/settings", { automatic: false });
+  assert.equal((await run(3)).status, 409);
+  await env.DB.prepare("UPDATE tag_state SET calls = 40").run();
+  assert.match((await run(3, false)).error, /at most 40 times a day/);
+  await env.DB.prepare("UPDATE tag_state SET day = '2020-01-01'").run();
+  assert.equal((await run(3, false)).state.callsLeft, 39);
+  env.GEMINI_API_KEY = "";
+  assert.equal((await run(4, false)).status, 503);
 });
