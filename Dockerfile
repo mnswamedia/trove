@@ -1,4 +1,4 @@
-FROM mwader/static-ffmpeg:6.1 AS ffmpeg
+FROM mwader/static-ffmpeg:9.1 AS ffmpeg
 
 FROM python:3.11-slim-bookworm
 
