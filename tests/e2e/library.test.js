@@ -442,3 +442,63 @@ test.describe("song tags", () => {
     expect(rows.map((row) => [row.path, JSON.parse(row.tags_json).language, row.edited])).toEqual([["Song 10.m4a", "Tamil", 1], ["Song 11.m4a", "Tamil", 1]]);
   });
 });
+
+test("a playlist from YouTube is saved with the songs that are here, and the others are downloaded", async ({ app }) => {
+  const { page, hub } = app;
+  hub.env.YOUTUBE_API_KEY = "yt";
+  hub.env.GH_TOKEN = "gh";
+  let searched = "";
+  let inputs = null;
+  let busy = true;
+  const ids = ["video000002", ...Array.from({ length: 39 }, (_, i) => `fresh${String(i).padStart(6, "0")}`)];
+  hub.internet = (url, init) => {
+    if (url.includes("api.github.com")) {
+      if (!url.endsWith("/dispatches")) return Response.json({ workflow_runs: [] });
+      if (busy) return new Response("{}", { status: 422 });
+      inputs = JSON.parse(init.body).inputs;
+      return new Response(null, { status: 204 });
+    }
+    const { pathname, searchParams } = new URL(url);
+    if (pathname.endsWith("/search")) {
+      searched = searchParams.get("q");
+      return Response.json({ items: [{ id: { playlistId: "PL1" } }] });
+    }
+    if (pathname.endsWith("/playlists")) return Response.json({ items: [{ id: "PL1", snippet: { title: "Punjabi Party", channelTitle: "DJ", publishedAt: "2025-01-01T00:00:00Z" }, contentDetails: { itemCount: 40 } }] });
+    if (pathname.endsWith("/playlistItems")) return Response.json({ items: ids.map((videoId) => ({ snippet: { publishedAt: new Date().toISOString(), resourceId: { videoId } } })) });
+    return Response.json({ items: searchParams.get("id").split(",").map((id) => ({ id, snippet: { title: `Title ${id}`, channelTitle: "Label" }, contentDetails: { duration: "PT3M" } })) });
+  };
+  await tab(page, "home");
+  await page.getByRole("button", { name: "Find a playlist" }).click();
+  await page.locator('#finder-form [name="language"]').selectOption("Punjabi");
+  await page.locator('#finder-form [name="good_for"]').selectOption("party");
+  await page.locator("#finder-form").getByRole("button", { name: "Find" }).click();
+  const result = page.locator("#finder-list button").filter({ hasText: "Punjabi Party" });
+  await expect(result).toContainText("you have 1");
+  expect(searched).toBe(`latest Punjabi party songs ${new Date().getFullYear()} playlist`);
+  await result.click();
+  await expect(page.locator("#finder-count")).toHaveText("1 you have, 30 to download");
+  await page.getByRole("checkbox", { name: "Select Title fresh000000" }).uncheck();
+  await expect(page.locator("#finder-count")).toHaveText("1 you have, 29 to download");
+  await page.locator("#finder-name").fill("Party time");
+  await page.locator("#finder-save").click();
+  await expect(page.locator("#toast")).toContainText("the download did not start");
+  busy = false;
+  await page.locator("#finder-save").click();
+  await expect(page.locator("#toast")).toContainText('Saved "Party time". 29 songs will follow');
+  await expect(page.locator("#finder-sheet")).toBeHidden();
+  expect(JSON.stringify(inputs)).toContain("fresh000001");
+  expect(JSON.stringify(inputs)).not.toContain("fresh000000");
+  const saved = (await hub.env.DB.prepare("SELECT p.id, p.name, i.path FROM playlists p JOIN playlist_items i ON i.playlist_id = p.id WHERE p.name = 'Party time'").all()).results;
+  expect(saved.map((row) => row.path)).toEqual(["Hello.m4a"]);
+  const run = await hub.env.DB.prepare("SELECT meta_json FROM ingest_runs ORDER BY created_at DESC LIMIT 1").first();
+  expect(JSON.parse(run.meta_json)).toMatchObject({ target_playlist_id: saved[0].id, target_playlist_name: "Party time" });
+  // Songs that are here already and fit the words can be kept without a download.
+  await page.getByRole("button", { name: "Find a playlist" }).click();
+  await page.locator('#finder-form [name="language"]').selectOption("");
+  await page.locator('#finder-form [name="good_for"]').selectOption("");
+  await page.locator('#finder-form [name="text"]').fill("Hello");
+  await page.locator("#finder-form").getByRole("button", { name: "Find" }).click();
+  await expect(page.locator("#finder-list .card")).toContainText("1 song you already have");
+  await page.locator("#finder-list .card").getByRole("button", { name: "Save" }).click();
+  await expect(page.locator("#toast")).toContainText('Saved as "Hello"');
+});

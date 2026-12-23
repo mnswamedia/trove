@@ -42,14 +42,38 @@ const same = (a, b) => (a.track.youtubeId && a.track.youtubeId === b.track.youtu
 /** Changes only if the group changes, so "Not duplicates" can be remembered. */
 export const groupKey = (tracks) => tracks.map((track) => track.path).sort().join("\n");
 
+const namesIn = (tracks) => new Set(tracks.flatMap(artistsOf).map((name) => words(simplify(name))));
+const entryOf = (track) => ({
+  track, names: artistsOf(track).map((name) => words(simplify(name))).filter(Boolean), text: words(simplify(`${track.artist} ${track.title} ${track.name}`))
+});
+
+/** Returns a function that finds a YouTube video, {id, title, channel, seconds}, among these songs. */
+export function songFinder(tracks) {
+  const playable = tracks.filter((track) => track.kind === "music" || track.kind === "video");
+  const artistNames = namesIn(playable);
+  const byId = new Map(playable.filter((track) => track.youtubeId).map((track) => [track.youtubeId, track]));
+  const byTitle = new Map();
+  const keyOf = (track) => { const { title, version } = describe(track, artistNames); return title && `${version} ${title}`; };
+  for (const track of playable) {
+    const key = keyOf(track);
+    if (key) byTitle.set(key, [...(byTitle.get(key) || []), entryOf(track)]);
+  }
+  return ({ id, title, channel, seconds }) => {
+    if (byId.has(id)) return byId.get(id);
+    const video = { title, name: title, artist: channel, duration: seconds, youtubeId: id };
+    const entry = entryOf(video);
+    return byTitle.get(keyOf(video))?.find((other) => same(entry, other))?.track;
+  };
+}
+
 export function findDuplicates(tracks) {
   const playable = tracks.filter((track) => track.kind === "music" || track.kind === "video");
-  const artistNames = new Set(playable.flatMap(artistsOf).map((name) => words(simplify(name))));
+  const artistNames = namesIn(playable);
   const buckets = new Map();
   const put = (key, entry) => buckets.set(key, [...(buckets.get(key) || []), entry]);
   for (const track of playable) {
     const { title, version } = describe(track, artistNames);
-    const entry = { track, names: artistsOf(track).map((name) => words(simplify(name))).filter(Boolean), text: words(simplify(`${track.artist} ${track.title} ${track.name}`)) };
+    const entry = entryOf(track);
     if (title) put(`${track.kind} ${version} ${title}`, entry);
     if (track.youtubeId) put(`${track.kind} id ${track.youtubeId}`, entry);
   }

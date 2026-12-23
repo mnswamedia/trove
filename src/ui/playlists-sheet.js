@@ -21,6 +21,7 @@ import { openPicker, openTrackMenu, playNext } from "./track-menu.js";
 let tab = "queue";
 let openId = null; // the playlist whose songs are shown
 let openImport = () => {};
+let openFinder = () => {};
 
 const sheet = createSheet($("playlists-sheet"), {
   onOpen(options = {}) {
@@ -117,6 +118,7 @@ function drawCards() {
       el("button", { type: "button", class: "btn-icon", "aria-label": `Play ${name}`, title: "Play", disabled: !items.length, onclick: () => playAll(id) }, icon("play", "w-5 h-5")));
   };
   cards.replaceChildren(
+    hasWorker() ? button("list-plus", "Find a playlist on YouTube", () => openFinder(), "w-full") : "",
     card(findPlaylist(FAVORITES) || { id: FAVORITES, name: "Liked Songs", items: [] }, icon("heart", "w-4 h-4 text-like filled")),
     ...userPlaylists().map((playlist) => card(playlist, icon("list-music"))),
     el("div", { class: "flex items-center justify-between gap-2 pt-3" }, el("h3", { class: "section-title" }, "Smart playlists"),
@@ -169,7 +171,7 @@ function keep(id, tracks) {
 }
 
 export function startPlaylists(actions) {
-  ({ openImport } = actions);
+  ({ openImport, openFinder } = actions);
   $("playlists-sheet").addEventListener("click", ({ target }) => {
     const chosen = target.closest("[data-tab]")?.dataset.tab;
     if (!chosen) return;

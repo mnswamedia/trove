@@ -4,7 +4,7 @@
  */
 
 import { HttpError, getAuthorizedEdgeCache, jsonResponse, putAuthorizedEdgeCache, str } from "../common.js";
-import { searchVideos } from "../youtube-search.js";
+import { searchPlaylists, searchVideos } from "../youtube-search.js";
 
 const CLIENT_VERSION = "2.20261001.00.00";
 const USER_AGENT =
@@ -755,6 +755,7 @@ function extractVideoId(raw) {
  * GET /recommendations?continuation= The next page of those
  * GET /recommendations?playlistId=   Songs in a YouTube playlist
  * GET /recommendations/search?q=     YouTube search, with &continuation= for the next page
+ * GET /recommendations/playlists?q=  Public YouTube playlists with their songs
  */
 export async function handleRecommendations(request, env, url, ctx) {
   if (request.method === "GET" && url.pathname === "/recommendations/search") {
@@ -762,6 +763,11 @@ export async function handleRecommendations(request, env, url, ctx) {
     const continuation = str(url.searchParams.get("continuation"), 8000);
     if (!query && !continuation) throw new HttpError(400, "Send 'q'.");
     return jsonResponse(await searchVideos(env, { query, continuation }), 200, 900);
+  }
+  if (request.method === "GET" && url.pathname === "/recommendations/playlists") {
+    const query = str(url.searchParams.get("q"), 200);
+    if (!query) throw new HttpError(400, "Send 'q'.");
+    return jsonResponse(await searchPlaylists(env, query), 200, 900);
   }
   if (request.method !== "GET" || url.pathname !== "/recommendations") {
     throw new HttpError(404, "Unknown recommendations route.");

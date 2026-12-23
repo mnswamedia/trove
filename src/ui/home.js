@@ -1,5 +1,6 @@
 import { $, el, icon } from "../lib/dom.js";
 import { formatTime, plural, timeAgo } from "../lib/format.js";
+import { hasWorker } from "../services/api.js";
 import { showCover } from "../services/covers.js";
 import { library, libraryChanged, trackFor } from "../services/library.js";
 import { groupSongs, moodMixes, songsForRules } from "../services/mixes.js";
@@ -12,7 +13,7 @@ import { openTrackMenu } from "./track-menu.js";
 
 const home = $("home");
 const SHELF = 15;
-let actions = {}; // openArtist, openMix, openPlaylist, showSongs
+let actions = {}; // openArtist, openFinder, openMix, openPlaylist, showSongs
 let shown = ""; // what is drawn, so nothing flickers when it did not change
 
 function cover(track, symbol = "music", round = false) {
@@ -91,7 +92,8 @@ export function drawHome() {
     music.length > 0 && el("div", { class: "flex flex-wrap gap-2 px-3 sm:px-4" },
       el("button", { type: "button", class: "btn", onclick: () => shufflePlay(music) }, icon("shuffle"), "Shuffle all"),
       liked.length > 0 && el("button", { type: "button", class: "btn", onclick: () => shufflePlay(liked) }, icon("heart"), "Liked songs"),
-      el("button", { type: "button", class: "btn", onclick: actions.showSongs }, icon("music"), "All songs")),
+      el("button", { type: "button", class: "btn", onclick: actions.showSongs }, icon("music"), "All songs"),
+      hasWorker() && el("button", { type: "button", class: "btn", onclick: actions.openFinder }, icon("list-plus"), "Find a playlist")),
     songShelf("Continue listening", recent),
     shelf("Your mixes", mixes.map(({ name, tracks }) => card({
       title: name, text: plural(tracks.length, "song"), picture: cover(tracks.find((track) => track.cover), "sparkles"), onclick: () => actions.openMix(name)

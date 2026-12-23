@@ -541,3 +541,36 @@ test("automatic tagging needs an approved trial, pauses after a failure and has 
   env.GEMINI_API_KEY = "";
   assert.equal((await run(4, false)).status, 503);
 });
+
+test("finds playlists with their songs, and leaves out jukeboxes, tiny and closed ones", async () => {
+  env.YOUTUBE_API_KEY = "yt";
+  const lists = { PLgood: 60, PLjuke: 8, PLtiny: 3, PLgone: 20 };
+  const asked = [];
+  globalThis.fetch = async (url) => {
+    const { pathname, searchParams: q } = new URL(url);
+    const endpoint = pathname.split("/").at(-1);
+    asked.push(endpoint);
+    if (endpoint === "search") {
+      assert.deepEqual([q.get("type"), q.get("q")], ["playlist", "latest Punjabi songs"]);
+      return Response.json({ items: Object.keys(lists).map((playlistId) => ({ id: { playlistId } })) });
+    }
+    if (endpoint === "playlists") return Response.json({ items: Object.entries(lists).map(([id, itemCount]) => ({ id, snippet: { title: id, channelTitle: "DJ", publishedAt: "2020-01-01T00:00:00Z" }, contentDetails: { itemCount } })) });
+    if (endpoint === "playlistItems") {
+      const id = q.get("playlistId");
+      if (id === "PLgone") return Response.json({ error: { errors: [{ reason: "playlistNotFound" }] } }, { status: 404 });
+      const start = Number(q.get("pageToken") || 0);
+      const items = Array.from({ length: Math.min(50, lists[id] - start) }, (_, i) => ({ snippet: { publishedAt: `2026-0${start ? 5 : 3}-01T00:00:00Z`, resourceId: { videoId: `${id === "PLjuke" ? "juke" : "song"}${String(start + i).padStart(7, "0")}` } } }));
+      return Response.json({ items, ...(start + 50 < lists[id] && { nextPageToken: String(start + 50) }) });
+    }
+    const ids = q.get("id").split(",");
+    assert.ok(ids.length <= 50);
+    return Response.json({ items: ids.map((id) => ({ id, snippet: { title: id, channelTitle: "Label" }, contentDetails: { duration: id.startsWith("juke") ? "PT1H" : "PT3M20S" } })) });
+  };
+  const find = () => call("GET", "/recommendations/playlists?q=latest%20Punjabi%20songs");
+  const { playlists } = await find();
+  assert.deepEqual(playlists.map((list) => [list.id, list.count, list.songs.length, list.updatedAt]), [["PLgood", 60, 60, Date.parse("2026-05-01T00:00:00Z")]]);
+  assert.deepEqual([playlists[0].songs[0].seconds, playlists[0].songs[0].duration], [200, "3:20"]);
+  const { length } = asked;
+  await find();
+  assert.equal(asked.length, length); // kept for a day
+});
