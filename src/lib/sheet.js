@@ -10,10 +10,14 @@ export const topLayerChanged = emitter();
 const sheets = new Map(); // dialog -> sheet
 export const closeAllSheets = () => { for (const dialog of [...open].reverse()) sheets.get(dialog).close(); };
 
-/** iPhones slide the keyboard over the page. Sheets move up by its height, so their fields stay visible. */
+/**
+ * iPhones slide the keyboard over the page. Sheets move up by its height, so their fields stay visible.
+ * The page can stay shifted when the keyboard is gone, so it is put back.
+ */
 visualViewport?.addEventListener("resize", () => {
   const covered = Math.round(innerHeight - visualViewport.height * visualViewport.scale);
   document.documentElement.style.setProperty("--keyboard", `${covered > 120 ? covered : 0}px`);
+  if (covered <= 120 && visualViewport.scale === 1) scrollTo(0, 0);
 });
 
 const HIDDEN = { bottom: "translateY(105%)", top: "translateY(-105%)" };

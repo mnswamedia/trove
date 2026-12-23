@@ -205,3 +205,53 @@ test("another device can go on where this one stopped", async ({ app }) => {
   await page.locator("#bar-next").click();
   await app.playing("Perfect");
 });
+
+test.describe("the same song twice", () => {
+  test.use({ songs: ["Hello", "Time", "Artist 0 - Hello (Official Video)", "Hello (Live)"] });
+  const other = "Artist 0 - Hello (Official Video)";
+  const items = async (hub) => (await hub.env.DB.prepare("SELECT path FROM playlist_items WHERE playlist_id = '_favorites' ORDER BY position").all()).results.map((row) => row.path);
+
+  test("the kept copy takes the place of the other one", async ({ app }) => {
+    const { page, hub } = app;
+    for (const [i, title] of [other, "Time"].entries()) {
+      await app.row(title).getByTitle("More").click();
+      await page.getByRole("menuitem", { name: /like|favou?rite/i }).click();
+      await expect.poll(async () => (await items(hub)).length).toBe(i + 1);
+    }
+    const before = await items(hub);
+    await page.locator("#menu-btn").click();
+    await page.locator("#duplicates-btn").click();
+    const sheet = page.locator("#duplicates-sheet");
+    await expect(sheet.locator("#duplicates-subtitle")).toContainText("1 song");
+    await expect(sheet.getByRole("radio")).toHaveCount(2);
+    await expect(sheet.getByRole("radio", { name: other })).toBeChecked(); // it is liked
+    await sheet.locator("label").filter({ hasNotText: "Official" }).click();
+    await sheet.getByRole("button", { name: "Keep this" }).click();
+    await expect(sheet.locator("#duplicates-subtitle")).toHaveText("Nothing found");
+    await expect.poll(() => items(hub)).toEqual(before.map((path) => (path.includes("Official") ? "Hello.m4a" : path)));
+    expect(hub.deleted).toEqual([]);
+
+    await page.locator("#toast").getByRole("button", { name: "Undo" }).click();
+    await expect(sheet.getByRole("radio")).toHaveCount(2);
+    await expect.poll(() => items(hub)).toEqual(before);
+
+    await sheet.getByRole("button", { name: "Not duplicates" }).click();
+    await expect(sheet.locator("#duplicates-subtitle")).toHaveText("Nothing found");
+    await page.reload();
+    await page.locator("#menu-btn").click();
+    await page.locator("#duplicates-btn").click();
+    await expect(sheet.locator("#duplicates-subtitle")).toHaveText("Nothing found");
+  });
+});
+
+test("the player bar stays at the bottom of the window", async ({ app }) => {
+  const { page } = app;
+  await app.play("Hello");
+  await expect(page.locator("#bar")).toBeVisible();
+  const gap = () => page.evaluate(() => Math.round(innerHeight - document.querySelector("#bar").getBoundingClientRect().bottom));
+  await page.locator("#bar").evaluate((bar) => Promise.all(bar.getAnimations().map((animation) => animation.finished)));
+  const before = await gap();
+  expect(before).toBeGreaterThanOrEqual(0);
+  await page.evaluate(() => { document.body.style.height = "200vh"; document.body.scrollTop = 80; document.documentElement.scrollTop = 80; });
+  expect(await gap()).toBe(before);
+});

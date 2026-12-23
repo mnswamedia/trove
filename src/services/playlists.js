@@ -72,6 +72,37 @@ export function saveSmartPlaylist(name, rules, id = `pl_${newId()}`) {
   return id;
 }
 
+const realLists = () => current.filter((playlist) => !playlist.rules);
+/** Playlists, likes and the queue that hold a song. */
+export const listsWith = (path) => realLists().filter((playlist) => playlist.items.some((item) => item.path === path));
+
+/** Turns one version of a list into another with small changes, so edits from other devices survive. */
+function changesBetween(id, before, after) {
+  const [old, now] = [before, after].map((items) => new Set(items.map((item) => item.path)));
+  const added = after.filter((item) => !old.has(item.path));
+  const gone = before.filter((item) => !now.has(item.path)).map((item) => item.path);
+  return [
+    ...(added.length ? [{ type: "add", playlistId: id, items: added.map(toItem) }] : []),
+    ...(gone.length ? [{ type: "remove", playlistId: id, paths: gone }] : []),
+    { type: "order", playlistId: id, paths: after.map((item) => item.path) }
+  ];
+}
+
+/** Puts `keep` where the other songs were, in every list. Returns what undoSwap needs. */
+export function swapSongs(paths, keep) {
+  const others = new Set(paths);
+  const swapped = realLists().filter((playlist) => playlist.items.some((item) => others.has(item.path))).map(({ id, items }) => {
+    const seen = new Set();
+    const after = items.map((item) => (others.has(item.path) ? toItem(keep) : item)).filter((item) => !seen.has(item.path) && seen.add(item.path));
+    return { id, before: items, after };
+  });
+  if (swapped.length) change(...swapped.flatMap(({ id, before, after }) => changesBetween(id, before, after)));
+  return swapped;
+}
+export function undoSwap(swapped) {
+  if (swapped.length) change(...swapped.flatMap(({ id, before, after }) => changesBetween(id, after, before)));
+}
+
 /** Puts songs at the front of the queue, moving them if they were already in it. */
 export function queueNext(tracks) {
   const first = tracks.map((track) => track.path);

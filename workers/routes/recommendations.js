@@ -722,15 +722,74 @@ async function fetchRelated(target, videoId, excludeShorts) {
   };
 }
 
-/** One page of search results: videos only, without Shorts. */
+/**
+ * YouTube refuses some kinds of app from some servers, and that changes over time. So a search tries
+ * one after another. The fields say where each of them keeps a video.
+ */
+const SEARCH_CLIENTS = {
+  WEB: { host: "www.youtube.com", version: CLIENT_VERSION, params: "EgIQAQ==", node: "videoRenderer" },
+  MWEB: { host: "m.youtube.com", version: CLIENT_VERSION, params: "EgIQAQ==", node: "videoWithContextRenderer" },
+  WEB_REMIX: { host: "music.youtube.com", version: "1.20261001.01.00", params: "EgWKAQIIAWoKEAkQBRAKEAMQBA==", node: "musicResponsiveListItemRenderer" }
+};
+
+/** Collects every value of the given keys. Lighter than walk(), because search answers are large. */
+function collect(value, keys, found = {}) {
+  if (value === null || typeof value !== "object") return found;
+  for (const [key, child] of Object.entries(value)) {
+    if (keys.includes(key) && !Array.isArray(value)) (found[key] ||= []).push(child);
+    else if (child !== null && typeof child === "object") collect(child, keys, found);
+  }
+  return found;
+}
+
+function searchResult(name, node) {
+  if (name !== "WEB_REMIX") {
+    return {
+      id: node.videoId, title: firstText(node, "title", "headline"), channel: firstText(node, "ownerText", "shortBylineText", "longBylineText"),
+      duration: firstText(node, "lengthText")
+    };
+  }
+  const [title = [], details = []] = (node.flexColumns || []).map((column) => (column.musicResponsiveListItemFlexColumnRenderer?.text?.runs || []).map((run) => run.text));
+  const duration = details.findLast((text) => /^\d+(?::\d\d)+$/.test(text)) || "";
+  return { id: node.playlistItemData?.videoId, title: title.join(""), channel: details.join("").split(" • ")[0], duration };
+}
+
+async function searchWith(name, { query, token }) {
+  const { host, version, params, node } = SEARCH_CLIENTS[name];
+  const response = await fetch(`https://${host}/youtubei/v1/search?prettyPrint=false`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: `https://${host}`, "User-Agent": USER_AGENT },
+    body: JSON.stringify({ context: { client: { clientName: name, clientVersion: version, hl: "en", gl: "US" } }, ...(token ? { continuation: token } : { query, params }) }),
+    signal: AbortSignal.timeout(7000)
+  });
+  if (!response.ok) throw new Error(`status ${response.status}`);
+  const found = collect(await response.json(), [node, "continuationItemRenderer"]);
+  const seen = new Set();
+  const videos = (found[node] || []).filter((item) => !item.navigationEndpoint?.reelWatchEndpoint).map((item) => searchResult(name, item))
+    .filter((video) => VIDEO_ID_RE.test(video.id || "") && video.title && !seen.has(video.id) && seen.add(video.id))
+    .map((video) => ({ ...video, thumbnail: `https://i.ytimg.com/vi/${video.id}/mqdefault.jpg` }));
+  const more = found.continuationItemRenderer?.map((item) => item.continuationEndpoint?.continuationCommand?.token).find(Boolean);
+  return { success: true, videos, playlists: [], continuation_token: more ? `${name} ${more}` : null };
+}
+
+/** One page of search results: videos only, without Shorts. A next page comes from the same client. */
 async function searchVideos({ query, continuation }) {
-  const data = await innertube("search", { context: CONTEXT, ...(continuation ? { continuation } : { query, params: "EgIQAQ==" }) });
-  const results = data.contents || data.onResponseReceivedCommands || {};
-  let more = null;
-  for (const [node] of walk(results)) more ||= node.continuationItemRenderer?.continuationEndpoint?.continuationCommand?.token;
-  const videos = parseRecommendations(results).videos.filter((video) => !video.is_short)
-    .map((video) => ({ ...video, thumbnail: `https://i.ytimg.com/vi/${video.id}/mqdefault.jpg` })); // not the moving preview
-  return { success: true, videos, playlists: [], continuation_token: more || null };
+  const [, client, token] = (continuation || "").match(/^(\w+) (.+)$/) || [];
+  if (continuation && !SEARCH_CLIENTS[client]) throw new HttpError(400, "Unknown continuation.");
+  const problems = [];
+  let empty = null;
+  for (const name of client ? [client] : Object.keys(SEARCH_CLIENTS)) {
+    try {
+      const result = await searchWith(name, { query, token });
+      if (result.videos.length || client) return result;
+      empty = result; // a refusal can also look like an empty answer
+    } catch (err) {
+      problems.push(`${name}: ${err.name === "TimeoutError" ? "no answer in time" : err.message}`);
+    }
+  }
+  if (empty) return empty;
+  console.warn("YouTube search failed:", problems.join(", "));
+  throw new HttpError(502, `YouTube refused the search (${problems.join(", ")}).`);
 }
 
 /** Uses the song's own video. Without one, or if YouTube has removed it, the best match for the title. */
@@ -771,12 +830,8 @@ export async function handleRecommendations(request, env, url, ctx) {
     const query = str(url.searchParams.get("q"), 200);
     const continuation = str(url.searchParams.get("continuation"), 8000);
     if (!query && !continuation) throw new HttpError(400, "Send 'q'.");
-    try {
-      return jsonResponse(await searchVideos({ query, continuation }), 200, 900);
-    } catch (err) {
-      console.warn("YouTube search failed:", err);
-      throw new HttpError(502, "YouTube did not answer. Try again.");
-    }
+    const result = await searchVideos({ query, continuation });
+    return jsonResponse(result, 200, result.videos.length ? 900 : 0);
   }
   if (request.method !== "GET" || url.pathname !== "/recommendations") {
     throw new HttpError(404, "Unknown recommendations route.");
@@ -804,6 +859,7 @@ export async function handleRecommendations(request, env, url, ctx) {
     else if (playlistId) result = await fetchPlaylistTracks(playlistId);
     else result = await relatedTo(videoId, query, excludeShorts);
   } catch (err) {
+    if (err instanceof HttpError) throw err;
     console.warn("YouTube request failed:", err);
     throw new HttpError(502, "YouTube did not answer. Try again.");
   }

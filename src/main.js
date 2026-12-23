@@ -13,6 +13,7 @@ import { lookForOffer, startHandoff } from "./player/handoff.js";
 import { startMediaSession } from "./player/media-session.js";
 import { refreshCurrentTrack, restorePlayer } from "./player/player.js";
 import { openActivity, startActivity } from "./ui/activity.js";
+import { startDuplicates } from "./ui/duplicates-sheet.js";
 import { startEffects } from "./ui/effects-sheet.js";
 import { openGroup, showSongs, startExplorer } from "./ui/explorer.js";
 import { startHome } from "./ui/home.js";
@@ -63,6 +64,7 @@ async function start() {
   startTrackMenu({ openArtist, openAlbum: (name) => openGroup("album", name) });
   startTrackEditor();
   startSmart();
+  startDuplicates();
   startPlaylists({ openImport });
   startImporter({ openActivity, openSettings });
   startActivity({ openImport });

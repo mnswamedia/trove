@@ -84,7 +84,9 @@
   .like[aria-pressed="true"] { @apply text-like; }
   .like[aria-pressed="true"] .icon { fill: currentColor; }
 
-  .page { @apply mx-auto flex h-[100dvh] max-w-6xl flex-col gap-1.5 sm:gap-2; padding: max(0.375rem, env(safe-area-inset-top)) max(0.625rem, env(safe-area-inset-right)) max(0.5rem, env(safe-area-inset-bottom)) max(0.625rem, env(safe-area-inset-left)); }
+  /* Fixed to the edges of what is visible. 100dvh can be taller than the page while the address bar hides,
+     and then the bottom is cut off. */
+  .page { @apply fixed inset-0 mx-auto flex max-w-6xl flex-col gap-1.5 sm:gap-2; padding: max(0.375rem, env(safe-area-inset-top)) max(0.625rem, env(safe-area-inset-right)) max(0.5rem, env(safe-area-inset-bottom)) max(0.625rem, env(safe-area-inset-left)); }
   .page-top { @apply flex shrink-0 flex-col gap-1.5 sm:gap-2; }
   .search { @apply h-8; }
   .bar { @apply relative w-full shrink-0 cursor-pointer select-none rounded-2xl border border-line bg-raised px-2.5 py-2 shadow-lg sm:px-4; animation: rise 0.28s cubic-bezier(0.22, 1, 0.36, 1); }
@@ -146,7 +148,7 @@
   .sheet-tall { height: 88dvh; }
   .sheet-top { @apply rounded-b-3xl rounded-t-none sm:rounded-2xl; top: 0; bottom: auto; }
   .sheet-top .sheet-head { padding-top: max(0.75rem, env(safe-area-inset-top)); }
-  .sheet-full { @apply h-[100dvh] max-w-none rounded-none border-0 bg-page sm:rounded-none; top: 0; bottom: 0; max-height: none; }
+  .sheet-full { @apply max-w-none rounded-none border-0 bg-page sm:rounded-none; top: 0; bottom: 0; max-height: none; }
   .sheet:not([open]) { display: none; }
   .sheet-head { @apply relative flex shrink-0 items-center gap-3 border-b border-line px-4 pb-2.5 pt-4 sm:px-6; touch-action: none; }
   .sheet-head::before { content: ""; @apply absolute left-1/2 top-2 h-1 w-10 -translate-x-1/2 rounded-full bg-track sm:hidden; }

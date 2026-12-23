@@ -31,6 +31,7 @@
         <div id="main-menu" popover role="menu" class="menu">
           <button type="button" class="menu-item" role="menuitemradio" aria-checked="false" id="theme-btn"><i data-icon="moon" class="w-4 h-4 text-muted"></i><span>Dark theme</span><i data-icon="check" class="check"></i></button>
           <button type="button" class="menu-item" role="menuitem" id="refresh-btn"><i data-icon="refresh-cw" class="w-4 h-4 text-muted"></i><span>Refresh library</span></button>
+          <button type="button" class="menu-item" role="menuitem" id="duplicates-btn"><i data-icon="copy" class="w-4 h-4 text-muted"></i><span>Find duplicates</span></button>
           <button type="button" class="menu-item" role="menuitem" id="trash-btn"><i data-icon="trash-2" class="w-4 h-4 text-muted"></i><span>Trash</span></button>
           <button type="button" class="menu-item" role="menuitem" data-open="settings"><i data-icon="settings" class="w-4 h-4 text-muted"></i><span>Settings</span></button>
         </div>
@@ -300,6 +301,15 @@
       <button id="trash-empty" type="button" class="btn btn-danger shrink-0">Empty trash</button><button type="button" data-close class="btn-icon -mr-2" title="Close" aria-label="Close"><i data-icon="x" class="w-5 h-5"></i></button>
     </header>
     <div id="trash-body" class="sheet-body"></div>
+  </dialog>
+
+  <dialog id="duplicates-sheet" class="sheet sheet-tall" aria-labelledby="duplicates-title">
+    <header class="sheet-head">
+      <span class="sheet-icon"><i data-icon="copy" class="w-5 h-5"></i></span>
+      <div class="min-w-0 flex-1"><h2 id="duplicates-title" class="sheet-title">Duplicates</h2><p id="duplicates-subtitle" class="truncate text-[11px] text-faint"></p></div>
+      <button type="button" data-close class="btn-icon -mr-2" title="Close" aria-label="Close"><i data-icon="x" class="w-5 h-5"></i></button>
+    </header>
+    <div id="duplicates-body" class="sheet-body"></div>
   </dialog>
 
   <dialog id="smart-sheet" class="sheet !max-w-md" aria-labelledby="smart-title">

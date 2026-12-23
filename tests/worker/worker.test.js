@@ -324,7 +324,7 @@ test("recommendations fall back to a search by title", async () => {
   globalThis.fetch = async (url, init) => {
     const body = JSON.parse(init.body);
     github.calls.push(body);
-    if (String(url).includes("/search")) return Response.json({ contents: [{ videoRenderer: { videoId: "found000001" } }] });
+    if (String(url).includes("/search")) return Response.json({ contents: [{ videoRenderer: { videoId: "found000001", title: { simpleText: "Hello" } } }] });
     return Response.json(next(body.videoId === "gone0000001" ? [] : ["other000001"]));
   };
   const known = await call("GET", "/recommendations?videoId=dQw4w9WgXcQ&title=Hello&artist=Adele");
@@ -408,7 +408,25 @@ test("searches YouTube page by page", async () => {
   globalThis.fetch = async (url, init) => Response.json(JSON.parse(init.body).continuation
     ? { onResponseReceivedCommands: [{ items: [card("video000002")] }] } : { contents: [card("video000001"), more] });
   const first = await call("GET", "/recommendations/search?q=hello");
-  assert.deepEqual([first.videos.map((video) => video.id), first.continuation_token], [["video000001"], "next"]);
-  const second = await call("GET", "/recommendations/search?continuation=next");
+  assert.deepEqual([first.videos.map((video) => video.id), first.continuation_token], [["video000001"], "WEB next"]);
+  const second = await call("GET", "/recommendations/search?continuation=WEB%20next");
   assert.deepEqual([second.videos.map((video) => video.id), second.continuation_token], [["video000002"], null]);
+});
+
+test("a search goes on with another YouTube client when one refuses", async () => {
+  const asked = [];
+  const song = { musicResponsiveListItemRenderer: {
+    playlistItemData: { videoId: "video000003" },
+    flexColumns: [["Hello"], ["Adele", " • ", "25", " • ", "4:56"]].map((texts) => ({ musicResponsiveListItemFlexColumnRenderer: { text: { runs: texts.map((text) => ({ text })) } } }))
+  } };
+  const answers = { "www.youtube.com": () => new Response("", { status: 403 }), "m.youtube.com": () => Response.json({}), "music.youtube.com": () => Response.json({ contents: [song] }) };
+  globalThis.fetch = async (url) => { asked.push(new URL(url).host); return answers[asked.at(-1)](); };
+  const { videos } = await call("GET", "/recommendations/search?q=adele");
+  assert.deepEqual(asked, Object.keys(answers));
+  assert.deepEqual([videos[0].id, videos[0].title, videos[0].channel, videos[0].duration], ["video000003", "Hello", "Adele", "4:56"]);
+  globalThis.fetch = async () => new Response("", { status: 429 });
+  const failed = await call("GET", "/recommendations/search?q=other");
+  assert.equal(failed.status, 502);
+  assert.match(JSON.stringify(failed), /WEB: status 429, MWEB: status 429, WEB_REMIX: status 429/);
+  assert.equal((await call("GET", "/recommendations/search?continuation=x")).status, 400);
 });
