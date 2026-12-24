@@ -1,4 +1,5 @@
 import { $, el, icon, setText } from "../lib/dom.js";
+import { createStep } from "../lib/back-stack.js";
 import { plural } from "../lib/format.js";
 import { createSheet } from "../lib/sheet.js";
 import { toast } from "../lib/toast.js";
@@ -15,6 +16,7 @@ let shownFor = null; // the song or search that `page` belongs to
 let tab = "videos";
 let page = { videoId: "", videos: [], playlists: [], more: null };
 let detail = null; // an opened YouTube playlist
+let scrolled = 0; // where the list was when it was opened
 let status = null; // {loading} or {error}
 let request = null;
 const selected = new Set();
@@ -59,7 +61,7 @@ async function ask(params, use, path = route()) {
 
 function load(fresh = false) {
   selected.clear();
-  detail = null;
+  inside.close();
   page = { videoId: "", videos: [], playlists: [], more: null };
   if (search) return ask({ q: search }, addPage);
   if (!seed) return draw();
@@ -78,8 +80,20 @@ function addPage(answer) {
   };
 }
 
+const inside = createStep(() => {
+  request?.abort();
+  detail = null;
+  status = null;
+  selected.clear();
+  draw();
+  $("related-body").scrollTop = scrolled;
+});
+
 const openDetail = (playlist) => {
   selected.clear();
+  if (!detail) scrolled = $("related-body").scrollTop;
+  $("related-body").scrollTop = 0;
+  inside.open();
   detail = { ...playlist, tracks: [] };
   ask({ playlistId: playlist.id }, (answer) => { detail = { ...playlist, tracks: answer.tracks || [] }; }, "/recommendations");
 };
@@ -169,13 +183,7 @@ async function download(videos, next = false) {
 
 export function startRelated() {
   $("related-refresh").addEventListener("click", () => (detail ? openDetail(detail) : load(true)));
-  $("related-back").addEventListener("click", () => {
-    request?.abort();
-    detail = null;
-    status = null;
-    selected.clear();
-    draw();
-  });
+  $("related-back").addEventListener("click", inside.close);
   $("related-tabs").addEventListener("click", ({ target }) => {
     const chosen = target.closest("[data-tab]")?.dataset.tab;
     if (!chosen) return;

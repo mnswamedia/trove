@@ -170,6 +170,8 @@ test("a kept playlist downloads songs that are added later", async ({ app }) => 
   const keep = page.getByRole("button", { name: "Keep this playlist on this device" });
   await keep.click();
   await expect(keep).toHaveAttribute("aria-pressed", "true");
+  await page.goBack(); // to all playlists
+  await expect(keep).toBeHidden();
   await page.goBack();
   await here("Hello");
   await notHere("Time");
@@ -181,6 +183,8 @@ test("a kept playlist downloads songs that are added later", async ({ app }) => 
   await page.locator('#playlists-sheet [data-tab="playlists"]').click();
   await page.locator("#playlists-body").getByText("Trip").click();
   await keep.click();
+  await page.goBack(); // to all playlists
+  await expect(keep).toBeHidden();
   await page.goBack();
   await notHere("Time");
 });

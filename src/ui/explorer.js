@@ -28,9 +28,10 @@ const SORTS = {
 
 const TABS = ["home", "songs", "artists", "albums"];
 const saved = settings.view;
+const START = TABS.includes(settings.startTab) ? settings.startTab : "home";
 const view = {
-  tab: TABS.includes(settings.startTab) ? settings.startTab : "home",
-  group: null, // an opened artist, album or mix: {type, key, name}
+  tab: START,
+  group: null, // an opened artist, album or mix: {type, key, name, back}. `back` is what was on screen before
   flat: saved.viewMode === "flat",
   filter: FILTERS[saved.filterType] ? saved.filterType : "all",
   sort: SORTS[`${saved.sortBy}-${saved.sortOrder}`] ? `${saved.sortBy}-${saved.sortOrder}` : "name-asc",
@@ -39,7 +40,6 @@ const view = {
   query: ""
 };
 let shown = []; // the files on screen, in order. Playback continues through this list.
-let folderLayers = [];
 
 const scroller = $("library-list");
 const list = new VirtualList(scroller, {
@@ -81,12 +81,38 @@ async function openFile(item) {
   }
 }
 
+/* ------------------------------------------------------- Moving around */
+
+/**
+ * Back goes the way a person would: clear the search, leave the artist, go up one folder, go to the
+ * first tab. The steps follow from what is on screen, so it does not matter how one got there.
+ */
+const layers = [];
+function countSteps() {
+  const inFolders = view.tab === "songs" && !view.flat && !view.savedOnly && view.folder;
+  let steps = Number(view.tab !== START) + (inFolders ? view.folder.split("/").length : 0) + Number(Boolean(view.query));
+  for (let { group } = view; group; ({ group } = group.back)) steps += 1 + Number(Boolean(group.back.query));
+  return steps;
+}
+
+function syncLayers() {
+  const steps = countSteps();
+  while (layers.length > steps) dropLayer(layers.pop());
+  while (layers.length < steps) layers.push(pushLayer(() => { layers.pop(); stepBack(); }));
+}
+
+function stepBack() {
+  if (view.query) clearSearch();
+  else if (view.group) leaveGroup();
+  else if (view.tab === "songs" && !view.flat && !view.savedOnly && view.folder) {
+    showFolder(view.folder.split("/").slice(0, -1).join("/"));
+    scroller.scrollTop = scrolls.get(view.folder) || 0;
+  } else showTab(START);
+}
+
+const scrolls = new Map(); // folder -> where its list was when a folder in it was opened
 function enterFolder(folder) {
-  const parent = view.folder;
-  folderLayers.push(pushLayer(() => {
-    folderLayers.pop();
-    showFolder(parent);
-  }));
+  scrolls.set(view.folder, scroller.scrollTop);
   showFolder(folder);
 }
 
@@ -96,54 +122,55 @@ function showFolder(folder) {
   saveView();
 }
 
-/** Leaves opened folders, artists and albums without redrawing them one by one. */
-function leaveLayers() {
+/** Breadcrumbs jump up. */
+function jumpTo(folder) {
   endSelection();
-  const [first] = folderLayers;
-  folderLayers = [];
-  if (first) dropLayer(first);
+  showFolder(folder);
+}
+
+function setQuery(query) {
+  view.query = query;
+  $("search").value = query;
 }
 
 function showTab(tab) {
-  leaveLayers();
-  Object.assign(view, { tab, group: null, query: "" });
-  $("search").value = "";
+  endSelection();
+  Object.assign(view, { tab, group: null });
+  setQuery("");
   draw({ top: true });
 }
 
 function enterGroup({ type, key, name }) {
-  const { scrollTop } = scroller;
-  folderLayers.push(pushLayer(() => {
-    folderLayers.pop();
-    view.group = null;
-    draw({ top: true });
-    scroller.scrollTop = scrollTop;
-  }));
-  view.group = { type, key, name };
+  if (view.group?.type === type && view.group.key === key) return;
+  view.group = { type, key, name, back: { group: view.group, query: view.query, scrollTop: scroller.scrollTop } };
+  setQuery("");
   draw({ top: true });
 }
 
-/** Shows an artist, album or mix from anywhere in the app. Mixes belong to Home. */
+function leaveGroup() {
+  endSelection();
+  const { group, query, scrollTop } = view.group.back;
+  view.group = group;
+  setQuery(query);
+  draw({ top: true });
+  scroller.scrollTop = scrollTop;
+}
+
+/** Shows an artist, album or mix from anywhere in the app. Back leads to where it was opened. */
 export function openGroup(type, name) {
   closeAllSheets();
-  showTab(type === "mix" ? "home" : `${type}s`);
+  endSelection();
   enterGroup({ type, key: name.toLowerCase(), name });
 }
 export const showSongs = () => showTab("songs");
-
-/** Breadcrumbs jump up. Back then leaves the app from there instead of walking through old folders. */
-function jumpTo(folder) {
-  leaveLayers();
-  showFolder(folder);
-}
 
 const saveView = () => {
   const [sortBy, sortOrder] = view.sort.split("-");
   saveSettings({ view: { viewMode: view.flat ? "flat" : "tree", filterType: view.filter, sortBy, sortOrder, currentDirectory: view.folder } });
 };
 
-/** Searching from Home shows songs. Clearing the search leads back. */
-const currentTab = () => (view.tab === "home" && view.query && !view.group ? "songs" : view.tab);
+/** The tab that is marked. Searching from Home shows songs, and an artist belongs to Artists wherever it was opened. */
+const currentTab = () => (view.group ? { artist: "artists", album: "albums", mix: "home" }[view.group.type] : view.tab === "home" && view.query ? "songs" : view.tab);
 
 const searchRow = () => ({
   isFolder: true, symbol: "search", title: `Search YouTube for "${view.query}"`, meta: "Find and download new songs", path: "?", run: () => openSearch(view.query)
@@ -171,6 +198,7 @@ function drawGroup(top) {
 }
 
 export function draw({ top = false } = {}) {
+  syncLayers();
   const tab = currentTab();
   const atHome = tab === "home" && !view.group;
   $("home").hidden = !atHome;
@@ -269,8 +297,7 @@ function drawStatus() {
 }
 
 function clearSearch() {
-  $("search").value = "";
-  view.query = "";
+  setQuery("");
   draw({ top: true });
 }
 
@@ -289,7 +316,7 @@ export function startExplorer(actions) {
     const tab = target.closest("[data-tab]")?.dataset.tab;
     if (tab) showTab(tab);
   });
-  $("group-back").addEventListener("click", () => { leaveLayers(); view.group = null; draw({ top: true }); });
+  $("group-back").addEventListener("click", leaveGroup);
   $("group-play").addEventListener("click", () => { if (shown.length) playFrom(shown, shown[0]); });
   $("group-shuffle").addEventListener("click", () => shufflePlay(shown));
   $("search").addEventListener("keydown", ({ key }) => {

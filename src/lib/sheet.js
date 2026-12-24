@@ -1,4 +1,4 @@
-import { dropLayer, pushLayer } from "./back-stack.js";
+import { closeTopLayer, dropLayer, pushLayer } from "./back-stack.js";
 import { emitter } from "./emitter.js";
 import { moveTo } from "./motion.js";
 
@@ -25,7 +25,7 @@ const HIDDEN = { bottom: "translateY(105%)", top: "translateY(-105%)" };
 /**
  * A panel that slides in. It is a native <dialog>, so the browser keeps focus inside, returns focus
  * afterwards and hides the page behind it from screen readers. Back, Escape, a tap outside and a
- * swipe on the header all close it.
+ * swipe on the header all close it. Back and Escape first leave a view that was opened inside it.
  */
 export function createSheet(dialog, { from = "bottom", onOpen, onClose, handle = dialog.querySelector(".sheet-head") } = {}) {
   let layer = null;
@@ -59,8 +59,9 @@ export function createSheet(dialog, { from = "bottom", onOpen, onClose, handle =
     },
     close() {
       if (!layer) return;
-      dropLayer(layer);
+      const mine = layer;
       hide();
+      dropLayer(mine, { above: true });
     }
   };
 
@@ -68,7 +69,7 @@ export function createSheet(dialog, { from = "bottom", onOpen, onClose, handle =
   dialog.addEventListener("cancel", (event) => {
     if (event.target !== dialog) return;
     event.preventDefault();
-    sheet.close();
+    closeTopLayer(); // Chrome on Android sends this for the Back button
   });
   dialog.addEventListener("close", () => { if (layer) sheet.close(); }); // the browser closed it anyway
   const isOutside = (event) => {

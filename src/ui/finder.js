@@ -1,4 +1,5 @@
 import { $, el, icon, setText } from "../lib/dom.js";
+import { createStep } from "../lib/back-stack.js";
 import { plural, timeAgo } from "../lib/format.js";
 import { createSheet } from "../lib/sheet.js";
 import { toast } from "../lib/toast.js";
@@ -117,6 +118,7 @@ function openDetail(playlist, find) {
   scrolled = $("finder-body").scrollTop;
   draw();
   $("finder-body").scrollTop = 0;
+  inside.open();
 }
 
 function songRow({ song, owned, trashed }) {
@@ -159,11 +161,11 @@ function draw() {
   drawFoot();
 }
 
-function back() {
+const inside = createStep(() => {
   detail = null;
   draw();
   $("finder-body").scrollTop = scrolled;
-}
+});
 
 /** The songs that are here go into a new playlist at once. The runner adds the others when they have arrived. */
 async function save(event) {
@@ -179,7 +181,6 @@ async function save(event) {
     else mine.savedAs = createPlaylist(name, owned);
     if (missing.length) await startIngest(missing.map((song) => `https://www.youtube.com/watch?v=${song.id}`), { playlistId: mine.savedAs });
     sheet.close();
-    detail = null;
     toast(missing.length ? `Saved "${name}". ${plural(missing.length, "song")} will follow, see Activity.` : `Saved "${name}".`, { duration: 5000 });
   } catch (err) {
     $("finder-name").disabled = true; // it exists under this name now
@@ -201,7 +202,7 @@ export function startFinder() {
     latest = age === "latest";
     for (const item of $("finder-age").children) item.setAttribute("aria-pressed", item.dataset.age === age);
   });
-  $("finder-back").addEventListener("click", back);
+  $("finder-back").addEventListener("click", inside.close);
   $("finder-all").addEventListener("click", () => {
     const rows = detail.rows.filter((row) => !row.trashed);
     const all = rows.every((row) => detail.ticked.has(row.song.id));

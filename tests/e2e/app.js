@@ -97,7 +97,7 @@ export const test = base.extend({
     });
     if (signedIn) {
       await context.addInitScript(() => {
-        if (localStorage.getItem("trove_test")) return;
+        if (location.protocol === "about:" || localStorage.getItem("trove_test")) return;
         localStorage.setItem("trove_test", "1");
         localStorage.setItem("trove_start_tab", "songs");
         localStorage.setItem("trove_worker_base_url", "https://worker.test");

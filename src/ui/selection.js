@@ -1,5 +1,5 @@
 import { $, el, icon, setText } from "../lib/dom.js";
-import { dropLayer, pushLayer } from "../lib/back-stack.js";
+import { createStep } from "../lib/back-stack.js";
 import { plural } from "../lib/format.js";
 import { toast } from "../lib/toast.js";
 import { library, libraryChanged } from "../services/library.js";
@@ -15,7 +15,6 @@ import { keepAllOffline, openPicker, queueAll } from "./track-menu.js";
  */
 let picked = null; // a set of paths while selecting
 let anchor = ""; // where a range with Shift starts
-let layer = null;
 let source = { files: () => [], everything: () => [], redraw() {}, reveal() {} };
 
 export const isSelecting = () => picked !== null;
@@ -23,24 +22,17 @@ const tracks = () => [...picked].map((path) => library.byPath.get(path)).filter(
 /** A folder stands for all songs in it. */
 const pathsOf = (item) => (item.isFolder ? library.tracks.filter((track) => track.path.startsWith(`${item.path}/`)).map((track) => track.path) : [item.path]);
 
-function close() {
+const step = createStep(() => {
   picked = null;
-  layer = null;
   anchor = "";
   draw();
-}
-
-export function endSelection() {
-  if (!picked) return;
-  const mine = layer;
-  close();
-  dropLayer(mine);
-}
+});
+export const endSelection = () => step.close();
 
 function set(paths, on) {
   if (!picked) {
     picked = new Set();
-    layer = pushLayer(close);
+    step.open();
   }
   for (const path of paths) picked[on ? "add" : "delete"](path);
   if (picked.size) draw();

@@ -1,4 +1,6 @@
 import { $, attachMenu, setText } from "./lib/dom.js";
+import { warnBeforeClosing } from "./lib/back-stack.js";
+import { toast } from "./lib/toast.js";
 import { libraryChanged, loadSavedLibrary, refreshLibrary } from "./services/library.js";
 import { hasWorker } from "./services/api.js";
 import { checkIngest } from "./services/ingest.js";
@@ -61,6 +63,7 @@ function startHeader() {
 async function start() {
   startTheme();
   startHeader();
+  warnBeforeClosing(() => toast("Press Back again to close Trove."));
   const openArtist = (name) => openGroup("artist", name);
   startHome({ openArtist, openMix: (name) => openGroup("mix", name), showSongs, openFinder, openPlaylist: (id) => openPlaylists({ tab: "playlists", id }) });
   startExplorer({ openSettings, openImport, openSearch });

@@ -1,4 +1,5 @@
 import { $, attachMenu, buzz, setIcon, setPressed, setSlider, setText } from "../lib/dom.js";
+import { createStep } from "../lib/back-stack.js";
 import { formatTime } from "../lib/format.js";
 import { swipe } from "../lib/gestures.js";
 import { createSheet } from "../lib/sheet.js";
@@ -27,6 +28,7 @@ function draw() {
   $("bar").hidden = !track;
   if (!track) return sheet.close();
   const video = track.kind === "video";
+  if (video && lyricsOn) toggleLyrics(false);
   setText($("bar-title"), track.title);
   setText($("bar-artist"), track.artist);
   setText($("bar-by"), track.artist && `· ${track.artist}`);
@@ -138,8 +140,13 @@ function toggleMute() {
   } else player.setVolume(lastVolume || 1);
 }
 
-export function toggleLyrics(on = !lyricsOn) {
+/** Back leads from the lyrics to the cover. Closing the player keeps them for the next time. */
+const lyricsStep = createStep(() => { if (sheet.isOpen && lyricsOn) toggleLyrics(false); });
+
+function toggleLyrics(on = !lyricsOn) {
   lyricsOn = on;
+  if (on) lyricsStep.open();
+  else lyricsStep.close();
   draw();
   if (sheet.isOpen) showLyrics(on);
 }

@@ -132,7 +132,7 @@ Rules that keep it simple:
 
 - Create elements with `el()`, never with `innerHTML`. Song names come from outside.
 - Colours have names (`text-muted`, `bg-surface`). Their light and dark values are at the top of `styles.css`.
-- Panels use `createSheet()`, which handles Back, Escape, focus and swiping.
+- Panels use `createSheet()`, which handles Back, Escape, focus and swiping. A view opened inside a panel uses `createStep()` from `src/lib/back-stack.js`, so Back leaves it first.
 - To change the database, add an entry at the end of `workers/schema.js`. Do not edit an existing one. The Worker applies it by itself.
 
 ## When something goes wrong

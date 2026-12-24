@@ -1,4 +1,5 @@
 import { $, el, icon, setText } from "../lib/dom.js";
+import { createStep } from "../lib/back-stack.js";
 import { formatTime, plural } from "../lib/format.js";
 import { rowGestures } from "../lib/gestures.js";
 import { createSheet } from "../lib/sheet.js";
@@ -20,13 +21,15 @@ import { openPicker, openTrackMenu, playNext } from "./track-menu.js";
 
 let tab = "queue";
 let openId = null; // the playlist whose songs are shown
+let scrolled = 0; // where the list of playlists was
 let openImport = () => {};
 let openFinder = () => {};
 
 const sheet = createSheet($("playlists-sheet"), {
   onOpen(options = {}) {
+    inside.close();
     tab = options.tab || tab;
-    openId = options.id || null;
+    openId = options.id || null; // from Home: Back then leads there, not to the other playlists
     draw();
     if (openId) list.scrollTo(0);
     sync();
@@ -39,6 +42,26 @@ const toolbar = el("div", { class: "flex shrink-0 flex-wrap items-center gap-2 p
 const scroller = el("div", { class: "min-h-0 flex-1 overflow-y-auto overscroll-contain" });
 const cards = el("div", { class: "min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain px-4 pb-6 sm:px-6" });
 body.append(toolbar, scroller, cards);
+
+const inside = createStep(() => {
+  openId = null;
+  draw();
+  cards.scrollTop = scrolled;
+});
+
+function showPlaylist(id) {
+  scrolled = cards.scrollTop;
+  openId = id;
+  inside.open();
+  draw();
+  list.scrollTo(0);
+}
+
+function showAll() {
+  openId = null;
+  inside.close();
+  draw();
+}
 
 const remove = (track) => removeFromPlaylist(openId || QUEUE, [track.path]);
 const list = new VirtualList(scroller, {
@@ -70,7 +93,10 @@ function draw() {
   setText($("playlists-subtitle"), !hasWorker() ? "Saved on this device. Add the Worker to sync."
     : syncState.error ? `Not synced yet. ${syncState.error.message}`
       : syncState.pending ? "Syncing…" : "Synced between your devices");
-  if (openId && !findPlaylist(openId) && openId !== FAVORITES) openId = null;
+  if (openId && !findPlaylist(openId) && openId !== FAVORITES) {
+    openId = null;
+    inside.close();
+  }
   const showCards = tab === "playlists" && !openId;
   cards.hidden = !showCards;
   scroller.hidden = showCards;
@@ -110,7 +136,7 @@ function drawCards() {
   const card = ({ id, name, items }, symbol, style = "") => {
     const seconds = items.reduce((sum, item) => sum + (trackFor(item).duration || 0), 0);
     return el("div", { class: `card flex items-center gap-2 p-2 ${style}` },
-      el("button", { type: "button", class: "flex min-w-0 flex-1 items-center gap-3 text-left", onclick: () => { openId = id; draw(); list.scrollTo(0); } },
+      el("button", { type: "button", class: "flex min-w-0 flex-1 items-center gap-3 text-left", onclick: () => showPlaylist(id) },
         el("span", { class: "sheet-icon !bg-raised" }, symbol),
         el("span", { class: "min-w-0" },
           el("span", { class: "block truncate text-sm font-semibold text-heading" }, name),
@@ -122,7 +148,7 @@ function drawCards() {
     card(findPlaylist(FAVORITES) || { id: FAVORITES, name: "Liked Songs", items: [] }, icon("heart", "w-4 h-4 text-like filled")),
     ...userPlaylists().map((playlist) => card(playlist, icon("list-music"))),
     el("div", { class: "flex items-center justify-between gap-2 pt-3" }, el("h3", { class: "section-title" }, "Smart playlists"),
-      button("wand-sparkles", "New", () => openSmart(null, (id) => { openId = id; draw(); }))),
+      button("wand-sparkles", "New", () => openSmart(null, showPlaylist))),
     ...smartPlaylists().map(({ id, name }) => card({ id, name, items: itemsOf(id) }, icon("wand-sparkles"))),
     smartPlaylists().length ? "" : el("p", { class: "hint" }, "They fill themselves, for example with liked songs you have not played for a month.")
   );
@@ -142,7 +168,7 @@ function drawPlaylist() {
   const kept = isKept(id);
   toolbar.replaceChildren(
     el("div", { class: "-ml-2 flex min-w-0 basis-full items-center gap-1 sm:flex-1 sm:basis-0" }, // its own line on phones, so the name stays readable
-      el("button", { type: "button", class: "btn-icon", title: "All playlists", "aria-label": "All playlists", onclick: () => { openId = null; draw(); } }, icon("arrow-left", "w-5 h-5")),
+      el("button", { type: "button", class: "btn-icon", title: "All playlists", "aria-label": "All playlists", onclick: showAll }, icon("arrow-left", "w-5 h-5")),
       el("h3", { class: "min-w-0 truncate text-sm font-bold text-heading" }, name)),
     button("play", "Play", () => playAll(id), "btn-primary"),
     el("button", {
@@ -157,7 +183,7 @@ function drawPlaylist() {
 
 async function removeList(id, name) {
   if (!await confirmAction("Delete playlist", `"${name}" will be deleted on all your devices. The songs stay in your library.`, "Delete")) return;
-  openId = null;
+  showAll();
   deletePlaylist(id);
 }
 
@@ -176,8 +202,7 @@ export function startPlaylists(actions) {
     const chosen = target.closest("[data-tab]")?.dataset.tab;
     if (!chosen) return;
     tab = chosen;
-    openId = null;
-    draw();
+    showAll();
   });
   rowGestures(scroller, { onRight: playNext, onLeft: (track) => openPicker([track]), onLongPress: (track) => openTrackMenu(track, { onPlay: play }) });
   for (const source of [playlistsChanged, libraryChanged, tagsChanged]) source.on(draw);
