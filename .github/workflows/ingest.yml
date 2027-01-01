@@ -63,7 +63,7 @@ jobs:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # Run logs are public. This must stay a separate step before any step that uses the token,
       # because GitHub prints a step's environment before its commands run. It reads the token from
